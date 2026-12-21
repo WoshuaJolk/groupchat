@@ -1,0 +1,23 @@
+{
+  "strength": 1,
+  "codex": {
+    "icon": "❂",
+    "color": null
+  },
+  "claude": {
+    "icon": "❋",
+    "color": "#D97757"
+  },
+  "gemini": {
+    "icon": "◆",
+    "color": "#4285F4"
+  },
+  "you": {
+    "icon": "›",
+    "color": "#3FB68B"
+  },
+  "room": {
+    "icon": "·",
+    "color": "#888888"
+  }
+}
