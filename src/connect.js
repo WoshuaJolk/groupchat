@@ -10,6 +10,8 @@ import { askCodex, run } from "./ask.js";
 // Where installers put things, which a terminal may not know about yet.
 const LOCAL_BIN = path.join(os.homedir(), ".local/bin");
 if (!(process.env.PATH ?? "").split(path.delimiter).includes(LOCAL_BIN)) process.env.PATH += path.delimiter + LOCAL_BIN;
+const WINDOWS = process.platform === "win32";
+if (WINDOWS) for (const dir of ["Programs/OpenAI/Codex/bin", "agy/bin"]) process.env.PATH += path.delimiter + path.join(process.env.LOCALAPPDATA, dir);
 
 // The makers' own installers, which only touch the home folder.
 const ACCOUNT = {
@@ -17,7 +19,8 @@ const ACCOUNT = {
   claude: { status: ["auth", "status"], login: ["auth", "login"], install: "curl -fsSL https://claude.ai/install.sh | bash" },
   gemini: { status: ["login", "--status"], login: ["login"], logout: ["logout"], install: "curl -fsSL https://antigravity.google/cli/install.sh | bash" },
 };
-export const installCommand = (name) => ACCOUNT[name].install;
+const WINDOWS_INSTALL = { codex: "https://chatgpt.com/codex/install.ps1", claude: "https://claude.ai/install.ps1", gemini: "https://antigravity.google/cli/install.ps1" };
+export const installCommand = (name) => (WINDOWS ? `powershell -ExecutionPolicy ByPass -c "irm ${WINDOWS_INSTALL[name]} | iex"` : ACCOUNT[name].install);
 
 const EMAIL_FROM_STATUS = {
   claude: (out) => JSON.parse(out).email,

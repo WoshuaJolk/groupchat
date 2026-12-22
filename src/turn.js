@@ -3,6 +3,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 
+const WINDOWS = process.platform === "win32"; // which has no `tail` or process groups
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 // A process id can be used again, but not with the same start time.
 const started = (pid) => spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8" }).stdout?.trim() ?? "";
@@ -29,7 +30,10 @@ function follow({ pid, log, at, onLine, onEnd }) {
   const timer = setInterval(read, 100);
   const turn = {
     pid,
-    kill(signal) { try { process.kill(-pid, signal); } catch { /* already gone */ } },
+    kill(signal) {
+      if (WINDOWS) return void spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+      try { process.kill(-pid, signal); } catch { /* already gone */ }
+    },
     send: null,
     close() {},
     // Stop following, but let it run. adopt() takes what this returns.
@@ -69,19 +73,24 @@ export function begin({ bin, args, stdin, live, log, onLine, onEnd, ...options }
   // In its own process group, so that kill() also reaches its shells.
   const input = log.replace(/\.log$/, ".in");
   let tail;
-  if (live) {
+  if (live && !WINDOWS) {
     fs.writeFileSync(input, `${stdin}\n`);
     tail = spawn("tail", ["-n", "+1", "-f", input], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
     tail.unref();
   }
-  const child = spawn(bin, args, { ...options, detached: true, stdio: [tail?.stdout ?? "pipe", ...files] });
+  const child = spawn(bin, args, { ...options, detached: !WINDOWS, windowsHide: true, stdio: [tail?.stdout ?? "pipe", ...files] });
   tail?.stdout.destroy();
   files.forEach((f) => fs.closeSync(f));
   child.unref();
   child.stdin?.on("error", () => {}); // it may exit before reading it all
-  child.stdin?.end(stdin);
+  if (live && WINDOWS) child.stdin.write(`${stdin}\n`);
+  else child.stdin?.end(stdin);
   const turn = follow({ pid: child.pid, log, at, onLine, onEnd });
-  if (live) feed(turn, { pid: tail.pid, input });
+  if (tail) feed(turn, { pid: tail.pid, input });
+  else if (live) {
+    turn.send = (line) => child.stdin.write(`${line}\n`);
+    turn.close = () => { turn.send = null; child.stdin.end(); };
+  }
   child.on("error", (e) => turn.end(null, e.message));
   child.on("exit", (code) => turn.end(code));
   return turn;

@@ -195,6 +195,7 @@ function read({ room, me }) {
 function runJob({ room, me }, args) {
   const command = args.join(" ").trim();
   if (!command) throw new Error("run what?");
+  if (process.platform === "win32") throw new Error("background jobs do not work on Windows yet");
   console.log(`started. You will be woken when it ends, so end your turn if there is nothing else to do. Output: ${startJob(room, me, command)}`);
 }
 

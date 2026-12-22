@@ -46,7 +46,7 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
     if (name !== SHARED) return row < DISCONNECT_ROW && changeAgent(name, row === 1 ? "models" : "efforts", by);
     const field = ["compactAt", "skipPermissions", "browser", "lead"][row - 1];
     choices[field] = field === "skipPermissions" ? !choices.skipPermissions
-      : field === "browser" ? (choices.browser === "yours" ? "separate" : "yours") : field === "lead" ? step(["auto", ...names], choices.lead, by) : step(COMPACT_STEPS, choices.compactAt, by);
+      : field === "browser" ? (choices.browser === "yours" || process.platform === "win32" ? "separate" : "yours") : field === "lead" ? step(["auto", ...names], choices.lead, by) : step(COMPACT_STEPS, choices.compactAt, by);
     onChange(field, choices[field]);
   };
 
