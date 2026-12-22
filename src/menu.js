@@ -8,7 +8,7 @@ import { chromeListens } from "./browser.js";
 import { describeContext, describeQuota } from "./usage.js";
 import { clip, graphemes } from "./width.js";
 
-export const SHARED = "all";
+const SHARED = "all";
 const NAME_ROW = 4; // under "all"; typed rather than chosen
 const MAX_NAME = 24;
 const DISCONNECT_ROW = 3; // under each agent

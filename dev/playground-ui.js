@@ -3,7 +3,7 @@
 import { createComposer } from "../src/composer.js";
 import { account, check, connect } from "../src/connect.js";
 import { createMenu, describeAgents } from "../src/menu.js";
-import { loadCatalogs, loadSettings, resolve, saveSettings, userName } from "../src/settings.js";
+import { loadCatalogs, loadSettings, resolve, saveChoice, saveShared, userName } from "../src/settings.js";
 import * as style from "../src/style.js";
 import { version } from "../src/update.js";
 import { createMeters, summary } from "../src/usage.js";
@@ -26,8 +26,6 @@ const meters = createMeters(AGENTS);
 const checkQuota = (who, options) =>
   meters.refresh(who, resolve(who, settings, catalogs).model, options).then(() => composer.refresh());
 const load = async (who) => {
-  status[who] = settings.off.includes(who) ? "disconnected" : await check(who);
-  composer.refresh();
   if (status[who] === "on" || status[who] === "disconnected") accounts[who] = await account(who);
   if (status[who] !== "on") return;
   await loadCatalogs([who], catalogs, () => composer.refresh());
@@ -35,19 +33,24 @@ const load = async (who) => {
 };
 const menu = createMenu({
   names: AGENTS, choices: settings, catalogs, meters, status, accounts,
-  onChange: (field, _, who) => {
-    saveSettings(settings);
+  onChange: (field, value, who) => {
+    if (!who) return saveShared(field, value);
+    saveChoice(field, who, value);
     if (field === "models") checkQuota(who, { force: true });
   },
   onDisconnect: (who) => {
     status[who] = "disconnected";
     settings.off = [...settings.off.filter((n) => n !== who), who];
-    saveSettings(settings);
+    saveShared("off", settings.off);
+    composer.repaint();
   },
   onConnect: async (who, options) => {
-    if (await connect(who, composer.lend, options) === "disconnected") return composer.repaint();
+    const now = await connect(who, composer.lend, options);
+    status[who] = now;
+    composer.repaint();
+    if (now !== "on") return;
     settings.off = settings.off.filter((n) => n !== who);
-    saveSettings(settings);
+    saveShared("off", settings.off);
     await load(who);
   },
 });
@@ -73,8 +76,15 @@ const composer = createComposer({
 // Stopped by a restart: put the terminal back before the next one starts.
 process.on("SIGTERM", () => { composer.close(); process.exit(); });
 
-const loading = AGENTS.map(load);
-await Promise.all(AGENTS.map(async (who) => { status[who] ??= await check(who); }));
-composer.print(style.header({ names: AGENTS, status, user: userName(settings), cwd: process.cwd(), version }));
+const checks = AGENTS.map(async (who) => {
+  status[who] = settings.off.includes(who) ? "disconnected" : await check(who);
+  composer.refresh();
+});
+const loading = AGENTS.map(async (who, i) => {
+  await checks[i];
+  await load(who);
+});
+await Promise.all(checks);
+composer.print(() => style.header({ names: AGENTS, status, user: userName(settings), cwd: process.cwd(), version }));
 for (const m of SAMPLE) composer.print(style.message(m));
 await Promise.all(loading);

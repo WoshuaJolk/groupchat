@@ -22,7 +22,7 @@ export function pathsIn(text) {
 }
 
 // A screenshot dragged from the corner of the screen is gone moments later.
-export function keep(file) {
+function keep(file) {
   try {
     const temporary = fs.realpathSync(file).startsWith(fs.realpathSync(os.tmpdir()) + path.sep);
     if (!temporary || !fs.statSync(file).isFile()) return file;

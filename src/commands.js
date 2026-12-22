@@ -3,7 +3,7 @@
 import { clean, command, dim } from "./style.js";
 import { clip } from "./width.js";
 
-export const COMMANDS = {
+const COMMANDS = {
   "/update": "get the latest version",
   "/new": "start a fresh chat",
   "/resume": "reopen an older chat",
