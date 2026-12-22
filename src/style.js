@@ -28,7 +28,7 @@ const fg = ([r, g, b]) => {
 export const dim = (s) => sgr(2, s);
 export const bold = (s) => sgr(1, s);
 export const red = (s) => sgr(31, s);
-export const command = (s) => sgr(fg([90, 169, 255]), s);
+export const command = (s) => sgr(fg(base[0] === 0 ? [24, 74, 184] : [90, 169, 255]), s);
 
 // A label in the middle of a row, on a background of its own.
 export const pill = (text, width) => {
