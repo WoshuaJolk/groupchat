@@ -12,11 +12,11 @@ import { jobs, killJobs } from "./jobs.js";
 import { createMenu, describeAgents } from "./menu.js";
 import { kickoff, UNHEARD, YOUR_BROWSER, wake } from "./prompt.js";
 import { callsOn, mention, USER, Room, title } from "./room.js";
-import { loadCatalogs, loadSettings, resolve, saveChoice, saveShared, userName } from "./settings.js";
+import { loadSettings, resolve, saveChoice, saveShared, userName } from "./settings.js";
 import * as style from "./style.js";
 import { adopt, begin } from "./turn.js";
 import { canStay, updateAvailable, version } from "./update.js";
-import { codexContext, createMeters, highest, summary } from "./usage.js";
+import { codexContext, createMeters, highest, loadAgent, summary } from "./usage.js";
 
 const { dim, red } = style;
 
@@ -30,7 +30,7 @@ const MAX_MESSAGES = 200; // between agents, without a word from the user
 // { update, room }, { fresh } or { open: room } when the user asked to update,
 // for a new chat or for an older one.
 export async function run({ problem, room = null, names, cwd, verbose, choices, maxTurns, minutes }) {
-  await style.detectBackground();
+  const background = style.detectBackground();
   const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
   const seats = names.map((name) => ({
     name, session: room?.session(name) ?? null, child: null, turns: 0, failures: 0, out: false, connected: false, next: null,
@@ -38,6 +38,8 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   const accounts = {}; // the email each is signed in with
   const status = {}; // "on" for those taking part; see connect.js
   const present = (seat) => !seat.out && status[seat.name] === "on";
+  const available = (seat) => seat.ready && present(seat);
+  const canLead = (seat) => status[seat.name] === undefined || present(seat);
   // Not in the middle of a turn. It may still be there for a background job.
   const isFree = (s) => !s.child || Boolean(s.resting && s.jobs && s.child.send);
   // Those at work, but not any that are only waiting for someone else.
@@ -62,12 +64,12 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   // do not all answer at once. It is whoever is @named, or the lead so far, or
   // the one with the most quota left.
   let lead = null;
-  let asked = { at: 0, someone: false }; // the user's last message
-  const chooseLead = (text) => {
-    const here = seats.filter(present);
+  let asked = { at: 0, text: "", someone: false }; // the user's last message
+  const chooseLead = (text, at = Date.now()) => {
+    const here = seats.filter(canLead);
     const named = here.map((s) => [text.search(mention(s.name)), s]).filter(([at]) => at >= 0).sort((a, b) => a[0] - b[0]);
-    asked = { at: Date.now(), someone: named.length > 0 };
-    lead = named[0]?.[1] ?? (here.includes(lead) ? lead : freshest(here));
+    asked = { at, text, someone: named.length > 0 };
+    lead = named[0]?.[1] ?? (here.includes(lead) ? lead : freshest(here.filter(available)));
   };
   const freshest = (some) => {
     const used = (s) => highest(meters.of(s.name)) ?? 1;
@@ -78,7 +80,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   const relieveLead = () => {
     const stuck = lead && !isFree(lead) && !lead.waiting && lead.since < asked.at;
     if (!stuck || asked.someone || answered() || Date.now() - asked.at < LEAD_GRACE_MS) return;
-    lead = freshest(seats.filter((s) => present(s) && isFree(s))) ?? lead;
+    lead = freshest(seats.filter((s) => available(s) && isFree(s))) ?? lead;
   };
   const hasMail = (seat) => room.unread(seat.name).some((m) => m.kind === "say" || m.kind === "job");
   // Something for this one in particular: from the user, or with its @name in it.
@@ -87,7 +89,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     || (m.kind === "say" && (m.from === USER || callsOn(seat.name, m.text))));
   // Everyone the user calls on by name can start at once.
   const isCalled = (seat) => room.unread(seat.name).some((m) => m.from === USER && callsOn(seat.name, m.text));
-  const leadIsOnIt = () => !answered() && lead && present(lead) && Boolean(!isFree(lead) || lead.next || hasMail(lead));
+  const leadIsOnIt = () => !answered() && lead && canLead(lead) && (!lead.ready || !isFree(lead) || lead.next || hasMail(lead));
   const catalogs = {};
   const meters = createMeters(names);
   const resumed = Boolean(room);
@@ -105,11 +107,24 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   let printed = 0;
   let stopReason = null;
   let firstMessage = null; // resolves the opening question, if there is one
+  let openingPending = true;
+  const openingCalls = new Set();
+  let wakeLoop;
+  const waitForWork = () => new Promise((resolveWait) => {
+    const finish = () => {
+      clearTimeout(poll);
+      wakeLoop = null;
+      resolveWait();
+    };
+    const poll = setTimeout(finish, POLL_MS);
+    wakeLoop = finish;
+  });
 
   const flush = () => {
     const all = room.messages();
     const fresh = all.slice(printed);
     printed = all.length;
+    if (!interactive && fresh.length && !greeted) greet();
     for (const m of fresh) if (!m.to) out(style.message(m));
   };
 
@@ -126,12 +141,13 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   const tell = (text) => room?.post("room", text, { kind: "system" });
   const leave = (seat, why) => {
     seat.out = failed = true;
-    if (seat === lead) lead = freshest(seats.filter(present)) ?? null;
+    if (seat === lead) lead = freshest(seats.filter(available)) ?? null;
     tell(`${title(seat.name)} left: ${why}`);
   };
 
   // With `running` this picks up a turn that an earlier version started.
   const startTurn = (seat, prompt, running) => {
+    if (!deadline) renew();
     const agent = AGENTS[seat.name];
     seat.halted = false;
     seat.waiting = Boolean(running?.waiting);
@@ -225,7 +241,8 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   const stop = (reason) => { stopReason ??= reason; };
   // Cut everyone's turn short but stay open. They keep what they had done.
   const halt = (why) => {
-    const hadWork = seats.some((s) => s.child || s.next || (!paused && present(s) && hasMail(s))) || jobs(room).length;
+    const hadWork = (!paused && openingPending && seats.some(canLead))
+      || seats.some((s) => s.child || s.next || (!paused && present(s) && hasMail(s))) || jobs(room).length;
     if (!hadWork) return;
     paused = true;
     killJobs(room);
@@ -281,10 +298,19 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     saveChoice(field, name, value);
     if (field === "models") checkQuota(name, { force: true }); // context sizes differ
   };
-  const load = async (name) => {
-    accounts[name] = await account(name);
-    await loadCatalogs([name], catalogs, () => composer?.refresh());
-    await checkQuota(name, { force: true }); // Claude's context size comes with it, and depends on the model
+  const load = (name) => loadAgent(name, { choices, catalogs, meters, onUpdate: () => composer?.refresh() });
+  const bindAccount = (seat) => {
+    if (room && accounts[seat.name] && !room.useAccount(seat.name, accounts[seat.name])) seat.session = null;
+  };
+  const prepare = async (seat, lookup) => {
+    seat.ready = false;
+    const pending = seat.loading = lookup();
+    const email = await pending;
+    if (seat.loading !== pending || stopReason) return false;
+    accounts[seat.name] = email;
+    bindAccount(seat);
+    seat.ready = true;
+    return true;
   };
   const setOff = (name, off) => {
     choices.off = choices.off.filter((n) => n !== name).concat(off ? [name] : []);
@@ -304,14 +330,13 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     depart(name);
   };
   const join = async (name) => {
-    delete catalogs[name];
-    await load(name);
-    if (!room || stopReason || status[name] !== "on") return;
     const seat = seats.find((s) => s.name === name);
-    if (!room.useAccount(name, accounts[name])) seat.session = null;
+    delete catalogs[name];
+    if (!await prepare(seat, () => load(name)) || !room || status[name] !== "on") return;
     tell(`${title(name)} joined`);
     renew();
-    start(seat);
+    if (!openingPending && !leadIsOnIt()) start(seat);
+    wakeLoop?.();
   };
   // Connecting and disconnecting is for every chat, so follow what others do.
   let offElsewhere = loadSettings().off;
@@ -333,6 +358,9 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   const onConnect = async (name, options) => {
     if (signingIn) return;
     signingIn = true;
+    const seat = seats.find((s) => s.name === name);
+    seat.ready = false;
+    seat.loading = null;
     const now = await connect(name, composer.lend, options);
     signingIn = false;
     status[name] = now;
@@ -348,22 +376,39 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     names, status, agents: describe(), skipPermissions: choices.skipPermissions, browser: choices.browser,
     folder: path.basename(cwd), notice, selected: menu.selected, picking: menu.picking, hint: menu.hint,
   }, width);
+  let greeted = false;
+  const reportAway = (name) => {
+    if (status[name] && status[name] !== "on") out(dim(`without ${title(name)}: ${status[name]}`));
+  };
   const greet = () => {
+    greeted = true;
     if (interactive) return out(() => style.header({ names, status, user: userName(choices), cwd, version, resumed, setup: setup.open }));
-    out(style.legend(names.filter((n) => status[n] === "on"), describe()));
+    out(style.legend(seats.filter(available).map((s) => s.name), describe()));
     if (choices.skipPermissions) out(red("dangerously-skip-permissions is on"));
-    for (const n of names) if (status[n] !== "on") out(dim(`without ${title(n)}: ${status[n]}`));
+    names.forEach(reportAway);
   };
 
+  let haveConnection;
+  const firstConnection = new Promise((resolveConnection) => { haveConnection = resolveConnection; });
   const checks = names.map(async (name) => {
     status[name] = choices.off.includes(name) ? "disconnected" : await check(name);
+    if (status[name] === "on") haveConnection(true);
+    else if (!interactive && greeted) reportAway(name);
     composer?.refresh();
+    wakeLoop?.();
   });
-  const ready = Promise.all(names.map(async (name, i) => {
+  Promise.all(checks).then(() => haveConnection(false));
+  let loaded = false;
+  Promise.all(seats.map((seat, i) => prepare(seat, async () => {
+    const name = seat.name;
     await checks[i];
-    if (status[name] === "on") await load(name);
-    else if (status[name] === "disconnected") accounts[name] = await account(name);
-  }));
+    if (status[name] === "on") return load(name);
+    if (status[name] === "disconnected") return account(name);
+  }).then(() => wakeLoop?.()))).then(() => {
+    loaded = true;
+    wakeLoop?.();
+  });
+  await background;
   if (interactive) {
     const asked = new Promise((resolve) => { firstMessage = resolve; });
     composer = createComposer({
@@ -376,6 +421,8 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
       onSubmit: (text) => {
         if (!room) return firstMessage(text);
         paused = false;
+        openingPending = false;
+        openingCalls.clear();
         renew();
         chooseLead(text);
         room.post(USER, text, { name: userName(choices) });
@@ -408,7 +455,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
         firstMessage(null);
       },
     });
-    await Promise.all(checks); // the header says who is here
+    await Promise.race([firstConnection, asked]);
     checked = true;
     if (!names.some((n) => status[n] === "on")) setup.show();
     greet();
@@ -433,17 +480,17 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
       return updating ? { update: true } : 0;
     }
   } else {
-    await ready;
-    if (!names.some((n) => status[n] === "on")) throw new Error("no agents connected");
-    greet();
+    if (!await firstConnection) throw new Error("no agents connected");
   }
 
   const topic = room?.info.problem ?? problem;
   room ??= Room.create(cwd, { problem, agents: names });
+  for (const seat of seats) if (seat.ready) bindAccount(seat);
   if (interactive) following = setInterval(followOthers, 1000);
   composer?.touchUp(style.typingAt, style.typing({ names, status }));
   if (interactive) out(style.message({ from: USER, kind: "say", text: topic }));
   if (resumed) {
+    renew();
     room.touch();
     flush();
     if (problem) room.post(USER, problem, { name: userName(choices) });
@@ -455,19 +502,15 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   for (const seat of seats) if (handover.running?.[seat.name]) startTurn(seat, null, handover.running[seat.name]);
   const others = (seat) => names.filter((n) => n !== seat.name && status[n] === "on");
   const opening = (seat) => kickoff({ me: seat.name, others: others(seat), live: AGENTS[seat.name].live, problem: topic, name: userName(choices) });
-  await ready; // the default models and context sizes come from here
-  for (const seat of seats) if (accounts[seat.name] && !room.useAccount(seat.name, accounts[seat.name])) seat.session = null;
-  renew();
-  for (const seat of seats) if (handover.cut?.includes(seat.name)) seat.next = seat.session ? "You were interrupted by an update. Carry on." : opening(seat);
+  const cut = new Set(handover.cut);
   // An agent's first turn, wherever the conversation has got to.
   function start(seat) {
-    if (stopReason || paused || !isFree(seat) || seat.session || !present(seat)) return;
+    if (stopReason || paused || !isFree(seat) || seat.session || !available(seat)) return;
     startTurn(seat, [opening(seat), wake(room.take(seat.name))].filter(Boolean).join("\n\n"));
   }
   chooseLead(problem || topic);
-  if (lead) start(lead);
-  for (const seat of seats) if (callsOn(seat.name, problem || topic)) start(seat);
-  if (!stopReason && !seats.some(present)) out(dim("nobody is connected (↓)"));
+  for (const seat of seats) if (callsOn(seat.name, problem || topic)) openingCalls.add(seat);
+  if (!stopReason && !seats.some(canLead)) out(dim("nobody is connected (↓)"));
 
   const sinceUser = () => {
     const all = room.messages();
@@ -480,10 +523,10 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   }
 
   while (!stopReason) {
-    await new Promise((r) => setTimeout(r, POLL_MS));
+    await waitForWork();
     flush();
     if (stopReason) break;
-    if (!interactive && Date.now() > deadline && (seats.some((s) => s.child) || jobs(room).length)) {
+    if (!interactive && deadline && Date.now() > deadline && (seats.some((s) => s.child) || jobs(room).length)) {
       stop(`time limit of ${minutes} minutes reached`);
       break;
     }
@@ -493,7 +536,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
         if (seat.child) running[seat.name] = { ...seat.child.release(), waiting: seat.waiting, busy: seat.busy, resting: seat.resting, jobs: seat.jobs, jobsSince: seat.jobsSince, error: seat.error };
         seat.child = null;
       }
-      room.handOver({ running, cut: seats.filter((s) => s.next).map((s) => s.name), paused });
+      room.handOver({ running, cut: [...cut, ...seats.filter((s) => s.next).map((s) => s.name)], paused });
       stop("update");
       break;
     }
@@ -506,10 +549,22 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
       continue;
     }
 
+    if (!lead || !canLead(lead)) chooseLead(asked.text, asked.at);
+    if (openingPending && lead && available(lead)) {
+      openingPending = false;
+      openingCalls.delete(lead);
+      start(lead);
+    }
+    for (const seat of openingCalls) {
+      if (!available(seat)) continue;
+      openingCalls.delete(seat);
+      start(seat);
+    }
     relieveLead();
     const quiet = !busy().length;
     for (const seat of seats) {
-      if (!isFree(seat) || !present(seat) || (seat !== lead && leadIsOnIt() && !isCalled(seat))) continue;
+      if (!isFree(seat) || !available(seat) || (seat !== lead && leadIsOnIt() && !isCalled(seat))) continue;
+      if (cut.delete(seat.name)) seat.next = seat.session ? "You were interrupted by an update. Carry on." : opening(seat);
       const wanted = seat.next || isWanted(seat) || (quiet && hasMail(seat));
       if (!wanted) continue;
       if (!interactive && seat.turns >= maxTurns) {
@@ -527,7 +582,8 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
 
     // Everyone is idle once nobody is running and nobody has mail.
     if (!seats.every(isFree)) continue;
-    const active = seats.filter(present);
+    if (!answered() && lead && canLead(lead) && !lead.ready) continue;
+    const active = seats.filter(available);
     if (active.some((s) => s.next || hasMail(s))) continue;
     // The lead had nothing to say, so ask the ones who have not heard yet.
     const unasked = answered() ? [] : active.filter((s) => !s.session && !s.turns);
@@ -537,7 +593,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
       for (const seat of active) seat.next = UNHEARD;
       continue;
     }
-    if (!interactive && !seats.some((s) => s.child) && !jobs(room).length) break; // otherwise the human may follow up
+    if (!interactive && loaded && !seats.some((s) => s.child) && !jobs(room).length) break; // otherwise the human may follow up
   }
 
   if (stopReason) {
@@ -547,6 +603,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     killAll("SIGKILL");
   }
   flush();
+  if (!interactive && !greeted) greet();
   clearInterval(timer);
   clearInterval(following);
   const goesOn = ["update", "new", "open"].includes(stopReason);

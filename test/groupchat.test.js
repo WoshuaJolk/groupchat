@@ -262,7 +262,8 @@ test("a missing CLI is noted and the others carry on", () => {
 test("with nothing chosen, each agent runs its newest default model by name", () => {
   const cwd = tmp();
   const r = session(cwd, "ok");
-  assert.match(r.stdout, /Codex Sol 1\.10 high.*Claude Opus 9 high.*Gemini Neon 1 high/);
+  const labels = { codex: /Codex Sol 1\.10 high/, claude: /Claude Opus 9 high/, gemini: /Gemini Neon 1 high/ };
+  assert.match(r.stdout, labels[Room.latest(cwd).messages()[0].from]);
   assert.match(argsOf(cwd, "codex"), /-m gpt-1\.10-sol -c model_reasoning_effort="high"/);
   assert.match(argsOf(cwd, "claude"), /--model opus --effort high/);
   assert.match(argsOf(cwd, "gemini"), /--model gemini-1-neon --effort high/);
@@ -370,15 +371,62 @@ test("agents that are signed out or disconnected sit out, unless asked for", () 
   assert.match(sessionWith(saved, tmp(), "ok", "-a", "codex").stdout, /answer from codex/);
 });
 
-test("one agent leads: whoever is named, or has the most quota left", () => {
-  const first = (...args) => {
+test("one agent leads when named, even if others are ready earlier", () => {
+  const cwd = tmp();
+  const r = spawnSync(BIN, ["solve it, @Gemini, like codex did"], { cwd, env: env({ STUB_MODE: "ok" }), encoding: "utf8", input: "" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(Room.latest(cwd).messages()[0].from, "gemini");
+});
+
+test("the first prompt goes to one ready agent while another lookup waits", { timeout: 12_000 }, async (t) => {
+  for (const question of ["@codex solve it", "solve it"]) {
     const cwd = tmp();
-    const r = spawnSync(BIN, args, { cwd, env: env({ STUB_MODE: "ok" }), encoding: "utf8", input: "" });
-    assert.equal(r.status, 0, r.stdout + r.stderr);
-    return Room.latest(cwd).messages()[0].from;
-  };
-  assert.equal(first("solve it, @Gemini, like codex did"), "gemini");
-  assert.equal(first("solve it"), "claude");
+    const catalog = path.join(cwd, "catalog-ready");
+    const reply = path.join(cwd, "reply-ready");
+    const child = spawn(BIN, [question], {
+      cwd, env: env({ STUB_MODE: "ok", CODEX_HOME: cwd, STUB_GEMINI_CATALOG_GATE: catalog, STUB_REPLY_GATE: reply }),
+      stdio: ["ignore", "ignore", "inherit"],
+    });
+    const exit = once(child, "exit");
+    t.after(async () => {
+      for (const gate of [catalog, reply]) fs.writeFileSync(gate, "");
+      child.kill();
+      await exit;
+    });
+
+    const names = ["codex", "claude", "gemini"];
+    const started = () => {
+      const room = Room.latest(cwd);
+      return room ? names.filter((name) => fs.existsSync(path.join(room.dir, `turns-${name}`))) : [];
+    };
+    for (let i = 0; i < 100 && !started().length; i++) await delay(30);
+    assert.ok(started().length, "a ready agent should start before the other lookup finishes");
+    await delay(350); // another scheduling pass while the lead has not replied
+    const lead = started();
+    assert.equal(lead.length, 1);
+    assert.notEqual(lead[0], "gemini");
+    if (question.startsWith("@")) assert.equal(lead[0], "codex");
+    fs.writeFileSync(reply, "");
+    fs.writeFileSync(catalog, "");
+    assert.deepEqual(await exit, [0, null]);
+    const messages = Room.latest(cwd).messages().map((message) => message.from);
+    assert.equal(messages[0], lead[0]);
+    assert.deepEqual(messages.sort(), names.sort());
+  }
+});
+
+test("a resumed agent checks the account before reusing its conversation", () => {
+  const cwd = tmp();
+  const room = Room.create(cwd, { problem: "first question", agents: ["codex"] });
+  room.useAccount("codex", "other@example.com");
+  fs.writeFileSync(room.sessionFile("codex"), "previous-account-session");
+  room.post("codex", "first answer");
+  room.take("codex");
+
+  const r = session(cwd, "ok", "--resume");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(fs.readFileSync(path.join(room.dir, "turns-codex"), "utf8"), /^fresh\n/);
+  assert.doesNotMatch(argsOf(cwd, "codex"), /previous-account-session/);
 });
 
 test("the chat used last is the latest, not the one started last", async () => {

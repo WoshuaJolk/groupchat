@@ -2,6 +2,9 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { createInterface } from "node:readline";
+const waitForFile = async (file) => {
+  while (file && !fs.existsSync(file)) await new Promise((resolve) => setTimeout(resolve, 25));
+};
 const email = () => {
   try { return fs.readFileSync(`${process.env.STUB_SIGNED_OUT}/${process.env.STUB_BIN}-account`, "utf8"); } catch { return "old@example.com"; }
 };
@@ -30,6 +33,7 @@ if (process.argv[2] === "debug") {
   process.exit();
 }
 if (process.argv[2] === "models") {
+  await waitForFile(process.env.STUB_GEMINI_CATALOG_GATE);
   console.log("Fetching...\ngemini-1-neon-high\tNeon (High)\ngemini-1-neon-low\tNeon (Low)\ngemini-solo\tSolo\nclaude-y-low\tY");
   process.exit();
 }
@@ -78,6 +82,7 @@ const heard = async () => {
 };
 const prompt = me === "gemini" ? process.argv.at(-1) : me === "claude" ? await heard() : fs.readFileSync(0, "utf8");
 const mode = process.env.STUB_MODE;
+await waitForFile(process.env.STUB_REPLY_GATE);
 if (mode === "quota" && me === "codex") {
   const quota = `${process.env.GROUPCHAT_ROOM}/quota-reached`;
   if (prompt.includes("use the rest of your quota")) fs.writeFileSync(quota, "");
