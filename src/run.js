@@ -251,6 +251,11 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   // The window was closed. Agents would not notice by themselves.
   const onHangup = () => { killAll("SIGTERM"); if (room) killJobs(room); process.exit(129); };
   process.on("SIGHUP", onHangup);
+  const removeSignalHandlers = () => {
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+    process.off("SIGHUP", onHangup);
+  };
 
   // A message from the human starts a fresh allowance of time and turns.
   let deadline = 0;
@@ -422,6 +427,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     if (stopReason && !room) {
       clearInterval(timer);
       composer.close({ keep: !updating && !older, stay: Boolean(older) });
+      removeSignalHandlers();
       if (older) return { open: older };
       return updating ? { update: true } : 0;
     }
@@ -544,9 +550,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   clearInterval(following);
   const goesOn = ["update", "new", "open"].includes(stopReason);
   composer?.close({ keep: !goesOn, stay: goesOn && (stopReason !== "update" || canStay) });
-  process.off("SIGINT", onSignal);
-  process.off("SIGTERM", onSignal);
-  process.off("SIGHUP", onHangup);
+  removeSignalHandlers();
 
   if (stopReason === "update") return { update: true, room };
   if (stopReason === "new") return { fresh: true };

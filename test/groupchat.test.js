@@ -260,6 +260,41 @@ test("a new message resumes a chat that was paused before updating", () => {
   assert.deepEqual(room.messages().map((m) => m.text), ["first answer", "second question", "answer from codex"]);
 });
 
+test("interrupting a chat opened from the first screen stops its agent", { timeout: 12_000 }, async (t) => {
+  const cwd = tmp();
+  const room = Room.create(cwd, { problem: "first question", agents: ["codex"] });
+  const child = spawn(process.execPath, ["--import", path.join(root, "test/stubs/terminal.js"), BIN, "-a", "codex"], {
+    cwd, env: env({ STUB_MODE: "job", CODEX_HOME: cwd }), stdio: ["pipe", "pipe", "inherit"],
+  });
+  const exit = once(child, "exit");
+  let output = "";
+  let pid;
+  child.stdout.on("data", (chunk) => { output += chunk; });
+  t.after(async () => {
+    child.kill();
+    await exit;
+    if (pid) {
+      try { process.kill(pid, "SIGTERM"); } catch (e) { if (e.code !== "ESRCH") throw e; }
+    }
+  });
+  const waitFor = async (read) => {
+    for (let i = 0; i < 100; i++) {
+      const value = read();
+      if (value) return value;
+      await delay(50);
+    }
+    assert.fail("waited too long for the chat to open");
+  };
+  await waitFor(() => output.includes("what should they work on?"));
+  child.stdin.write("/resume\r\r");
+  const first = await waitFor(() => room.messages().find((m) => /^codex started \d+$/.test(m.text)));
+  pid = Number(first.text.split(" ").at(-1));
+  child.kill("SIGTERM");
+  assert.deepEqual(await exit, [1, null]);
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  pid = undefined;
+});
+
 test("versions compare by number", () => {
   assert.deepEqual([isNewer("0.10.0", "0.9.0"), isNewer("0.1.0", "0.1.0"), isNewer("0.1.0", "0.2.0")], [true, false, false]);
 });
