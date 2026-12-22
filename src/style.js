@@ -3,11 +3,14 @@
 // means the terminal's own text colour, and strength runs from 0 (plain text)
 // to 1 (full brand colour).
 import fs from "node:fs";
-import { widthOf } from "./width.js";
+import os from "node:os";
+import { layout } from "./markdown.js";
+import { title } from "./room.js";
+import { graphemes, widthOf } from "./width.js";
 
-export const THEME_FILE = new URL("./theme.json", import.meta.url);
+const THEME_FILE = new URL("./theme.json", import.meta.url);
 export const theme = JSON.parse(fs.readFileSync(THEME_FILE, "utf8"));
-const SHARED_ICON = "⚙"; // the menu's entry for settings every agent shares
+const SHARED_ICON = "@"; // the menu's entry for settings every agent shares
 
 const enabled = process.stdout.isTTY && !process.env.NO_COLOR;
 const truecolor = /truecolor|24bit/.test(process.env.COLORTERM ?? "");
@@ -26,6 +29,7 @@ const fg = ([r, g, b]) => {
 export const dim = (s) => sgr(2, s);
 export const bold = (s) => sgr(1, s);
 export const red = (s) => sgr(31, s);
+export const command = (s) => sgr(fg([90, 169, 255]), s);
 
 // Agent text goes to a real terminal, so drop control characters.
 export const clean = (s) => s.replace(/\t/g, "  ").replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, "");
@@ -35,31 +39,23 @@ export function icon(who) {
   return sgr(color ? `1;${fg(rgb(color))}` : "1", glyph);
 }
 
-function tint(who, s) {
+// Code is a brighter shade of the agent's colour. One without a colour is as
+// bright as it gets, so its code is grey instead.
+const GREY = [128, 128, 128];
+function draw(who, { text, bold, italic, code }) {
   const { color } = theme[who];
-  return color ? sgr(fg(blend(base, rgb(color), theme.strength)), s) : s;
-}
-
-function wrap(line, width) {
-  const out = [];
-  while (line.length > width) {
-    const space = line.lastIndexOf(" ", width);
-    const cut = space > width / 2 ? space : width;
-    out.push(line.slice(0, cut));
-    line = line.slice(cut).replace(/^ /, "");
-  }
-  return [...out, line];
+  const shade = color ? fg(blend(base, rgb(color), theme.strength * (code ? 0.5 : 1))) : code && fg(blend(base, GREY, 0.75));
+  const codes = [bold && "1", italic && "3", shade].filter(Boolean).join(";");
+  return codes ? sgr(codes, text) : text;
 }
 
 const columns = () => Math.max(40, Math.min(process.stdout.columns || 100, 100));
 
 export function message(m) {
-  const lead = [icon(m.from)];
-  if (m.kind === "done") lead.push(icon(m.from).replace(theme[m.from].icon, "✓"));
-  const width = columns() - lead.length * 2;
-  const lines = clean(m.text).split("\n").flatMap((l) => wrap(l, width));
-  const pad = " ".repeat(lead.length * 2);
-  return "\n" + lines.map((l, i) => (i ? pad : lead.join(" ") + " ") + tint(m.from, l)).join("\n");
+  const text = clean(m.text);
+  // Piped output keeps its markdown, as there are no styles to show it with.
+  const lines = enabled ? layout(text, columns() - 2) : text.split("\n").map((l) => [{ text: l }]);
+  return "\n" + lines.map((runs, i) => (i ? "  " : `${icon(m.from)} `) + runs.map((r) => draw(m.from, r)).join("")).join("\n");
 }
 
 export function activity(who, text) {
@@ -70,10 +66,10 @@ export function activity(who, text) {
 
 // Everything at a glance, on one line under the composer. The agents are grey
 // until one is selected, which lights it up. Details drop off as the terminal
-// narrows; the agents and a yolo warning always stay.
-export function footer({ names, agents, messages, seconds, folder, yolo, selected, picking, hint }, width) {
+// narrows; the agents and the skipped-permissions warning always stay.
+export function footer({ names, agents, status = {}, folder, skipPermissions, selected, picking, hint, notice }, width) {
   const glyph = (name) => theme[name]?.icon ?? SHARED_ICON;
-  const lit = (name) => (theme[name] ? icon(name) : bold(SHARED_ICON));
+  const lit = (name) => (!theme[name] ? bold(SHARED_ICON) : (status[name] ?? "on") === "on" ? icon(name) : dim(glyph(name)));
 
   // level 2: model and quota, 1: quota only, 0: just icons
   const resting = (level) => names.map((name) => {
@@ -84,28 +80,95 @@ export function footer({ names, agents, messages, seconds, folder, yolo, selecte
 
   // Room for the marker is always kept, so names stay put as it moves.
   const menu = (level) => [...names, "all"].map((name) => {
-    if (name !== selected) return `  ${dim(level ? `${glyph(name)} ${name}` : glyph(name))}  `;
+    if (name !== selected) return `  ${dim(level ? `${glyph(name)} ${title(name)}` : glyph(name))}  `;
     const [open, close] = picking ? [bold("‹"), bold("›")] : [" ", " "];
-    return `${open} ${lit(name)} ${bold(name)} ${close}`;
+    return `${open} ${lit(name)} ${bold(title(name))} ${close}`;
   }).join("");
 
-  const time = `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
-  const count = `${messages} message${messages === 1 ? "" : "s"}`;
-  const facts = [[folder, count, time], [count, time], [time], []];
+  const facts = [[notice, folder], [notice], []].map((f) => f.filter(Boolean));
   const attempts = selected
     ? [[1, [hint]], [1, []], [0, [hint]], [0, []]]
     : [2, 1, 0].flatMap((level) => facts.map((f) => [level, f]));
   for (const [level, shown] of attempts) {
     const left = selected ? menu(level) : resting(level);
-    const right = [...(yolo ? [red("yolo")] : []), ...shown.map(dim)].join(dim(" · "));
+    const right = [...(skipPermissions ? [red("skip-permissions")] : []), ...shown.map((s) => s.replace(/^(\/\w+)?(.*)$/, (_, c, rest) => (c ? command(c) : "") + dim(rest)))].join(dim(" · "));
     const space = width - widthOf(left) - widthOf(right);
     if (space >= (right ? 2 : 0)) return left + " ".repeat(right ? space : 0) + right;
   }
-  return names.map((name) => (name === selected ? lit(name) : dim(glyph(name)))).join(" ") + (yolo ? red(" yolo") : "");
+  return names.map((name) => (name === selected ? lit(name) : dim(glyph(name)))).join(" ") + (skipPermissions ? red(" skip-permissions") : "");
 }
 
 export const legend = (names, agents = {}) =>
-  names.map((n) => `${icon(n)} ${n}${agents[n] ? dim(` ${agents[n].text}`) : ""}`).join("   ");
+  names.map((n) => `${icon(n)} ${title(n)}${agents[n] ? dim(` ${agents[n].full}`) : ""}`).join("   ");
+
+// A speech bubble drawn in braille, which gives 2x4 dots per character.
+const BUBBLE = ["⡠⠊⠉⠉⠉⠉⠉⠉⠉⠑⢄", "⡇         ⢸", "⠑⢄  ⣀⣀⣀⣀⣀⡠⠊", " ⢰⠕⠊       "];
+const WIDE = BUBBLE[0].length;
+
+// Someone is typing: a dot per agent, in its colour or grey if it is not here,
+// which hop one after another. Sits in the bubble at `typingAt`.
+export const typingAt = { row: 2, col: 3 };
+export function typing({ names, status, frame = -1 }) {
+  const dots = names.map((n, i) => {
+    const dot = i === frame % TYPING_FRAMES ? "⠛" : "⠶";
+    return status[n] === "on" ? draw(n, { text: dot }) : dim(dot);
+  }).join(" ");
+  const pad = " ".repeat(Math.max(0, (WIDE - 4 - (names.length * 2 - 1)) / 2));
+  return pad + dots + pad;
+}
+export const TYPING_FRAMES = 8; // longer than the agents, for a pause between waves
+
+// Who is working right now, as in a group chat: an icon and hopping dots each,
+// a little out of step. The latest thing any of them did goes on the right, so
+// that it never moves the dots, and goes away after a while.
+const LINGER_MS = 5000;
+export function working(seats, frame, width, now = Date.now()) {
+  const dots = seats.map(({ name }, i) => {
+    const up = (frame + TYPING_FRAMES - i * 2) % TYPING_FRAMES;
+    return `${icon(name)} ${[0, 1, 2].map((dot) => draw(name, { text: dot === up ? "⠛" : "⠶" })).join(" ")}`;
+  }).join("    ");
+  const latest = seats.filter((s) => s.doing && now - s.doing.at < LINGER_MS).sort((a, b) => b.doing.at - a.doing.at)[0];
+  const room = Math.min(40, width - widthOf(dots) - 4);
+  if (!latest || room < 12) return dots;
+  const text = `${theme[latest.name].icon} ${shorten(clean(latest.doing.text).replace(/\s+/g, " "), room - 2)}`;
+  return dots + " ".repeat(width - widthOf(dots) - widthOf(text)) + dim(text);
+}
+
+function shorten(text, width) {
+  if (widthOf(text) <= width) return text;
+  let out = "";
+  for (const g of graphemes(text)) {
+    if (widthOf(out + g) >= width) break;
+    out += g;
+  }
+  return `${out}…`;
+}
+
+// The top of a chat: who is here. The last line is whatever helps most right now.
+export function header({ names, status, user, cwd, version, resumed, setup }) {
+  const here = names.filter((n) => status[n] === "on");
+  const away = names.filter((n) => !here.includes(n));
+  const people = [...here.map((n) => draw(n, { text: title(n) })), draw("you", { text: user ?? "you" })];
+  const members = people.length > 1 ? `${people.slice(0, -1).join(dim(", "))} ${dim("and")} ${people.at(-1)}` : dim("nobody here yet");
+  const outline = fg(blend(base, [128, 128, 128], 0.45));
+  const line = (s) => sgr(outline, s);
+
+  const home = os.homedir();
+  let place = clean(cwd === home || cwd.startsWith(`${home}/`) ? `~${cwd.slice(home.length)}` : cwd);
+  const room = Math.max(10, columns() - WIDE - 3);
+  if (widthOf(place) > room) place = `…${place.slice(1 - room)}`;
+
+  const tip = resumed ? "picking up where you left off"
+    : away.length ? `↓ to connect ${away.length > 1 ? "agents" : title(away[0])}`
+    : "↓ for models and settings";
+  return [
+    `${line(BUBBLE[0])}  ${bold("groupchat")} ${dim(`v${version}`)}`,
+    `${line(BUBBLE[1].slice(0, 2))}${typing({ names, status })}${line(BUBBLE[1].slice(-2))}  ${members}`,
+    `${line(BUBBLE[2])}  ${dim(place)}`,
+    line(BUBBLE[3].trimEnd()),
+    ...(setup ? [] : ["", dim(tip)]),
+  ].join("\n");
+}
 
 // Ask the terminal for its background (OSC 11) so tints suit light themes too.
 export async function detectBackground() {

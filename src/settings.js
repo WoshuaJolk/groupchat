@@ -1,6 +1,8 @@
 // Personal settings, kept outside the repo: a model and thinking effort per agent
-// (absent means the defaults below), plus two settings shared by all of them:
-// yolo, and how full a context window gets before it is compacted, in percent.
+// (absent means the defaults below), plus some shared by all of them: whether to
+// skip permission checks, how full a context window gets before it is compacted,
+// in percent, what the agents call the user ("" for just "user"), and which
+// agents were disconnected ("off").
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,8 +11,8 @@ import { askClaude, run } from "./ask.js";
 export const COMPACT_STEPS = [50, 60, 70, 80, 90];
 const DEFAULT_COMPACT = 80;
 
-export const settingsFile = () => process.env.TOGETHER_SETTINGS
-  ?? path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "together", "settings.json");
+export const settingsFile = () => process.env.GROUPCHAT_SETTINGS
+  ?? path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "groupchat", "settings.json");
 
 export function loadSettings() {
   let saved = {};
@@ -21,7 +23,8 @@ export function loadSettings() {
   }
   // Only an explicit true turns the safety checks off.
   const compactAt = saved.compactAt >= 10 && saved.compactAt <= 95 ? saved.compactAt : DEFAULT_COMPACT;
-  return { yolo: saved.yolo === true, compactAt, models: { ...saved.models }, efforts: { ...saved.efforts } };
+  const name = typeof saved.name === "string" ? saved.name.trim() : "";
+  return { skipPermissions: saved.skipPermissions === true, compactAt, name, off: Array.isArray(saved.off) ? saved.off : [], models: { ...saved.models }, efforts: { ...saved.efforts } };
 }
 
 export function saveSettings(settings) {
@@ -40,6 +43,11 @@ export function saveChoice(field, name, value) {
 
 export const saveShared = (key, value) => saveSettings({ ...loadSettings(), [key]: value });
 
+// The name to use, unless there is none or an agent already goes by it.
+const TAKEN = /^(codex|claude|gemini|user)$/i;
+export const nameTaken = (choices) => TAKEN.test(choices.name?.trim() ?? "");
+export const userName = (choices) => (nameTaken(choices) ? "" : choices.name?.trim()) || undefined;
+
 export const step = (list, value, by) =>
   list[(Math.max(0, list.indexOf(value)) + by + list.length) % list.length];
 
@@ -52,12 +60,13 @@ const DEFAULTS = {
 };
 const DEFAULT_EFFORT = "high";
 
-// Ask each CLI what it offers, as [{ id, label, efforts }].
+// Ask each CLI what it offers, as [{ id, label, efforts }]. Labels all read like
+// "Opus 5.6": the icon beside them already says whose model it is.
 const CATALOGS = {
   async codex() {
     return JSON.parse(await run("codex", ["debug", "models"])).models.filter((m) => m.visibility === "list").map((m) => ({
       id: m.slug,
-      label: m.display_name,
+      label: m.display_name.replace(/^GPT-([\d.]+)[- ](.+)$/, "$2 $1"),
       // "persistent" works for up to a day, which makes no sense in a session.
       efforts: m.supported_reasoning_levels.map((l) => l.effort).filter((e) => e !== "persistent"),
       window: Math.floor(m.context_window * (m.effective_context_window_percent ?? 100) / 100) || null,
@@ -75,7 +84,9 @@ const CATALOGS = {
     for (const line of (await run("agy", ["models"])).split("\n")) {
       const [, id, effort, label] = line.match(/^(gemini-\S+?)(?:-(low|medium|high|xhigh))?(?:\s+(.*?)(?: \((?:Low|Medium|High|XHigh)\))?\s*)?$/) ?? [];
       if (!id) continue;
-      if (!models.has(id)) models.set(id, { id, label: label || id, efforts: [] });
+      const number = id.match(/^gemini-([\d.]+)-/)?.[1];
+      const name = [(label || id).replace(/^Gemini /, ""), number].filter(Boolean).join(" ");
+      if (!models.has(id)) models.set(id, { id, label: name, efforts: [] });
       if (effort) models.get(id).efforts.push(effort);
     }
     return [...models.values()].map((m) => ({ ...m, efforts: levels.filter((l) => m.efforts.includes(l)) }));

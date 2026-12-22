@@ -1,17 +1,25 @@
 {
-  "name": "together",
+  "name": "groupchat.sh",
   "version": "0.1.0",
-  "private": true,
   "description": "Put Codex, Claude and Gemini on the same problem and let them talk it out in the terminal.",
+  "license": "MIT",
+  "homepage": "https://groupchat.sh",
   "type": "module",
   "bin": {
-    "together": "bin/together"
+    "groupchat": "bin/groupchat"
   },
+  "files": [
+    "bin",
+    "src",
+    "dev/*.js"
+  ],
   "engines": {
     "node": ">=22.4"
   },
   "scripts": {
     "test": "node --test test/*.test.js",
-    "styles": "node dev/playground.js"
+    "styles": "node dev/playground.js",
+    "fresh": "dev/fresh.sh",
+    "site": "cp install.sh site/install && vercel deploy site --prod"
   }
 }

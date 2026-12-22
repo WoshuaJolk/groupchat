@@ -1,18 +1,26 @@
-// The bar under the composer. First pick an agent, or "all" for the settings
-// they share; opening it then shows what can be changed. Whatever the arrows act
-// on is marked ‹ like this ›.
-import { COMPACT_STEPS, defaultModel, resolve, step } from "./settings.js";
-import { bold, dim, red } from "./style.js";
+// The bar under the composer. Pick an agent, or "all" for the settings they
+// share; its settings show underneath, and down moves into them. Whatever the
+// arrows act on is marked ‹ like this ›.
+import { installCommand } from "./connect.js";
+import { COMPACT_STEPS, defaultModel, nameTaken, resolve, step } from "./settings.js";
+import { bold, clean, dim } from "./style.js";
 import { describeContext, describeQuota } from "./usage.js";
+import { graphemes } from "./width.js";
 
 export const SHARED = "all";
+const NAME_ROW = 3; // under "all"; typed rather than chosen
+const MAX_NAME = 24;
+const DISCONNECT_ROW = 3; // under each agent
+const HEIGHT = 5; // always the same, so the composer stays put
 
-// `choices` is { models, efforts, yolo, compactAt }; models and efforts are keyed
+// `choices` is { models, efforts, skipPermissions, compactAt, name }; models and efforts are keyed
 // by agent and hold only what differs from the defaults. `catalogs` fills in as
 // each CLI lists its models. `onChange(field, value, agent?)` saves a change.
-export function createMenu({ names, choices, catalogs, meters, onChange }) {
+// `status` says who is "on"; the rest can only be connected.
+export function createMenu({ names, choices, catalogs, meters, status, onChange, onConnect, onDisconnect }) {
   const items = [...names, SHARED];
   let open = false;
+  let opened = false; // at least once
   let item = 0;
   let row = 0;
 
@@ -32,19 +40,41 @@ export function createMenu({ names, choices, catalogs, meters, onChange }) {
 
   const change = (by) => {
     const name = items[item];
-    if (name !== SHARED) return changeAgent(name, row === 1 ? "models" : "efforts", by);
-    const field = row === 1 ? "compactAt" : "yolo";
-    choices[field] = field === "yolo" ? !choices.yolo : step(COMPACT_STEPS, choices.compactAt, by);
+    if (name !== SHARED) return row < DISCONNECT_ROW && changeAgent(name, row === 1 ? "models" : "efforts", by);
+    const field = row === 1 ? "compactAt" : "skipPermissions";
+    choices[field] = field === "skipPermissions" ? !choices.skipPermissions : step(COMPACT_STEPS, choices.compactAt, by);
     onChange(field, choices[field]);
+  };
+
+  const away = () => items[item] !== SHARED && status[items[item]] !== undefined && status[items[item]] !== "on";
+  const leaving = () => items[item] !== SHARED && row === DISCONNECT_ROW;
+  const naming = () => items[item] === SHARED && row === NAME_ROW;
+  // Edits the name; false if the key is not one that types.
+  const typeName = (k) => {
+    if (["left", "right", "paste-start", "paste-end"].includes(k.name)) return true;
+    const now = choices.name ?? "";
+    let next;
+    if (k.name === "backspace") next = graphemes(now).slice(0, -1).join("");
+    else if (k.ctrl && k.name === "u") next = "";
+    else if (!k.ctrl && !k.meta && k.sequence && !/[\x00-\x1f\x7f]/.test(k.sequence)) {
+      next = graphemes((now + clean(k.sequence).replace(/[[\]]/g, "")).trimStart()).slice(0, MAX_NAME).join("");
+    } else return false;
+    choices.name = next;
+    onChange("name", next.trim());
+    return true;
   };
 
   // Returns false for keys it has no use for, having closed itself.
   const key = (k) => {
+    if (naming() && typeName(k)) return true;
     const by = { left: -1, right: 1 }[k.name];
+    if (away()) row = 0;
     if (by && row === 0) item = (item + by + items.length) % items.length;
     else if (by) change(by);
+    else if (k.name === "return" && away()) onConnect(items[item]);
+    else if (k.name === "return" && leaving()) { row = 0; onDisconnect(items[item]); }
     else if (k.name === "return" && row === 0) row = 1;
-    else if (k.name === "down") row = Math.min(row + 1, 2);
+    else if (k.name === "down") row = away() ? 0 : Math.min(row + 1, 3);
     else if (k.name === "up" && row > 0) row--;
     else {
       open = false;
@@ -53,21 +83,29 @@ export function createMenu({ names, choices, catalogs, meters, onChange }) {
     return true;
   };
 
-  const line = (label, value, active, note = "") =>
-    `  ${dim(label.padEnd(14))}${active ? bold(`‹ ${value} ›`) : dim(`  ${value}`)}${dim(note)}`;
+  const line = (label, value, active, note = "", width = 14) =>
+    `  ${dim(label.padEnd(width))}${active ? bold(`‹ ${value} ›`) : dim(`  ${value}`)}${dim(note)}`;
 
   const lines = () => {
-    if (!open || row === 0) return [];
+    if (!open) return [];
+    const shown = settings();
+    return [...shown, ...Array(HEIGHT - shown.length).fill("")];
+  };
+  const settings = () => {
     const name = items[item];
     if (name === SHARED) {
-      const yolo = choices.yolo ? red("  no sandbox, no permission checks, for every agent") : "";
       return [
-        line("auto-compact", `at ${choices.compactAt}% full`, row === 1),
-        line("yolo", choices.yolo ? "on" : "off", row === 2) + yolo,
+        line("auto-compact", `at ${choices.compactAt}% full`, row === 1, "", 30),
+        line("dangerously-skip-permissions", choices.skipPermissions ? "on" : "off", row === 2, "", 30),
+        line("your name", choices.name || "user", naming(), nameTaken(choices) ? "  taken, so they will see \"user\"" : naming() ? "  type it; every agent will see it" : "", 30),
       ];
     }
+    if (away()) return [`  ${dim(status[name] === "not installed" ? installCommand(name) : status[name])}`];
     const meter = meters.of(name);
-    const about = [line("context", describeContext(meter)), line("quota", describeQuota(meter))];
+    const about = [
+      line("context", describeContext(meter)), line("quota", describeQuota(meter)),
+      `  ${leaving() ? bold("enter to disconnect") : dim("disconnect")}`,
+    ];
     if (!catalogs[name]) return [line("model", "loading…"), line("effort", ""), ...about];
     const now = resolve(name, choices, catalogs);
     const note = catalogs[name] === "failed" ? "  could not list models" : "";
@@ -76,20 +114,26 @@ export function createMenu({ names, choices, catalogs, meters, onChange }) {
 
   return {
     key,
-    enter() { open = true; row = 0; },
+    enter() {
+      // The first time, go to someone who still needs setting up.
+      if (!opened) item = Math.max(0, names.findIndex((n) => ["signed out", "not installed"].includes(status[n])));
+      open = opened = true;
+      row = 0;
+    },
     get open() { return open; },
     get selected() { return open ? items[item] : null; },
     get picking() { return open && row === 0; },
-    get hint() { return row === 0 ? "←→ choose  enter open  esc back" : "←→ change  ↑↓ move  esc done"; },
+    get hint() { return away() ? `←→ choose  enter ${status[items[item]] === "not installed" ? "install" : "connect"}  ↑ back` : leaving() ? "enter disconnect  ↑ move  esc done" : row === 0 ? "←→ choose  ↓ edit  ↑ back" : naming() ? "↑ move  esc done" : "←→ change  ↑↓ move  esc done"; },
     lines,
   };
 }
 
-// What the bar says about each agent, once known: { text, quota, low }.
-export function describeAgents(names, choices, catalogs, meters, summary) {
-  return Object.fromEntries(names.filter((n) => catalogs[n]).map((n) => {
+// What the bar says about each agent, once known: { text, full, quota, low }.
+// Effort is only in `full`: the bar is tight, and the menu shows it.
+export function describeAgents(names, choices, catalogs, meters, summary, status) {
+  return Object.fromEntries(names.filter((n) => catalogs[n] && status[n] === "on").map((n) => {
     const { label, effort } = resolve(n, choices, catalogs);
     const { text, low } = summary(meters.of(n));
-    return [n, { text: effort ? `${label} ${effort}` : label, quota: text, low }];
+    return [n, { text: label, full: effort ? `${label} ${effort}` : label, quota: text, low }];
   }));
 }

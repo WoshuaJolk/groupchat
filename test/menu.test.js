@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMenu } from "../src/menu.js";
 import { AGENTS } from "../src/agents.js";
+import { userName } from "../src/settings.js";
 import { createMeters } from "../src/usage.js";
 
 const press = (menu, ...names) => names.map((name) => menu.key({ name }));
 const setup = () => {
-  const choices = { models: {}, efforts: {}, yolo: false, compactAt: 80 };
+  const choices = { models: {}, efforts: {}, skipPermissions: false, compactAt: 80 };
   const saved = [];
+  const status = { codex: "on", claude: "on", gemini: "on" };
   const catalogs = {
     codex: [
       { id: "gpt-2-sol", label: "Sol 2", efforts: ["low", "high", "max"] },
@@ -15,9 +17,9 @@ const setup = () => {
     ],
     claude: [{ id: "opus", label: "Opus 9", efforts: ["low", "high"] }, { id: "haiku", label: "Haiku 9", efforts: [] }],
   };
-  const menu = createMenu({ names: ["codex", "claude", "gemini"], choices, catalogs, meters: createMeters(["codex", "claude", "gemini"]), onChange: (...c) => saved.push(c) });
+  const menu = createMenu({ names: ["codex", "claude", "gemini"], choices, catalogs, meters: createMeters(["codex", "claude", "gemini"]), status, onChange: (...c) => saved.push(c), onConnect: (n) => saved.push(["connect", n]), onDisconnect: (n) => saved.push(["disconnect", n]) });
   menu.enter();
-  return { menu, choices, saved };
+  return { menu, choices, saved, status };
 };
 
 test("arrows pick an agent, then its model and effort", () => {
@@ -69,22 +71,55 @@ test("a changed-model warning from codex is not a failure", () => {
   assert.equal(AGENTS.codex.parse({ type: "turn.failed", error: { message: "no" } }).error, "no");
 });
 
-test("settings stay hidden until an agent is opened, by enter or down", () => {
+test("settings show while picking, and enter or down moves into them", () => {
   for (const opener of ["return", "down"]) {
     const { menu } = setup();
-    assert.deepEqual([menu.picking, menu.lines().length], [true, 0]);
+    assert.deepEqual([menu.picking, menu.lines().length, menu.lines().join().includes("‹")], [true, 5, false]);
     press(menu, opener);
-    assert.deepEqual([menu.picking, menu.lines().length], [false, 4]);
+    assert.deepEqual([menu.picking, menu.lines().length, menu.lines()[0].includes("‹")], [false, 5, true]);
     press(menu, "return");
     assert.equal(menu.open, false);
   }
 });
 
-test("auto-compact and yolo are shared by every agent", () => {
+test("auto-compact and skipping permissions are shared by every agent", () => {
   const { menu, choices, saved } = setup();
   press(menu, "left", "down", "right", "down", "right");
   assert.equal(menu.selected, "all");
-  assert.deepEqual([choices.compactAt, choices.yolo], [90, true]);
-  assert.deepEqual(saved, [["compactAt", 90], ["yolo", true]]);
-  assert.match(menu.lines()[1], /on.*no sandbox/);
+  assert.deepEqual([choices.compactAt, choices.skipPermissions], [90, true]);
+  assert.deepEqual(saved, [["compactAt", 90], ["skipPermissions", true]]);
+  assert.match(menu.lines()[1], /dangerously-skip-permissions.*‹ on ›/);
+});
+
+test("a name is typed in place, and an agent's own name is refused", () => {
+  const { menu, choices, saved } = setup();
+  const type = (text) => [...text].forEach((c) => assert.equal(menu.key({ name: c === " " ? "space" : c.toLowerCase(), sequence: c }), true));
+  press(menu, "left", "down", "down", "down", "down");
+  assert.match(menu.lines()[2], /‹ user ›/);
+  type("Sam [Q]x");
+  press(menu, "backspace", "left");
+  assert.equal(choices.name, "Sam Q");
+  assert.deepEqual(saved.at(-1), ["name", "Sam Q"]);
+  assert.equal(userName(choices), "Sam Q");
+  assert.equal(menu.lines().length, 5);
+  menu.key({ name: "u", ctrl: true });
+  assert.equal(userName(choices), undefined);
+  type("claude");
+  assert.match(menu.lines()[2], /taken/);
+  assert.equal(userName(choices), undefined);
+  press(menu, "return");
+  assert.equal(menu.open, false);
+});
+
+test("enter connects an agent that is away, and disconnects from the last row", () => {
+  const { menu, saved, status } = setup();
+  status.codex = "signed out";
+  assert.match(menu.lines()[0], /signed out/);
+  assert.match(menu.hint, /enter connect/);
+  press(menu, "down", "return");
+  assert.deepEqual([saved.at(-1), menu.picking, menu.lines().length], [["connect", "codex"], true, 5]);
+  status.codex = "not installed";
+  assert.match(menu.lines()[0], /chatgpt\.com\/codex\/install\.sh/);
+  press(menu, "right", "down", "down", "down", "right", "return");
+  assert.deepEqual([saved.at(-1), menu.picking], [["disconnect", "claude"], true]);
 });

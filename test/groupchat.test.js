@@ -1,0 +1,206 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { isNewer } from "../src/update.js";
+import { kickoff } from "../src/prompt.js";
+import { Room } from "../src/room.js";
+
+const root = path.join(import.meta.dirname, "..");
+const BIN = path.join(root, "bin/groupchat");
+const PATH = `${path.join(root, "test/stubs")}:${process.env.PATH}`;
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "groupchat-"));
+const env = (extra) => {
+  const e = { ...process.env, PATH, GROUPCHAT_SETTINGS: "/nonexistent/settings.json", ...extra };
+  if (!extra.GROUPCHAT_ROOM) { delete e.GROUPCHAT_ROOM; delete e.GROUPCHAT_AGENT; }
+  return e;
+};
+const session = (cwd, mode, ...args) => sessionWith({}, cwd, mode, ...args);
+const sessionWith = (extra, cwd, mode, ...args) =>
+  spawnSync(BIN, ["solve it", ...args], { cwd, env: env({ STUB_MODE: mode, ...extra }), encoding: "utf8", input: "", timeout: 60_000 });
+const as = (room, who, args, input = "") =>
+  spawnSync(BIN, args, { env: env({ GROUPCHAT_ROOM: room.dir, GROUPCHAT_AGENT: who }), encoding: "utf8", input });
+const newRoom = () => Room.create(tmp(), { problem: "p", agents: ["codex", "claude"] });
+
+test("messages reach the others once, and shell characters survive stdin", () => {
+  const room = newRoom();
+  as(room, "codex", ["say"], "use `foo` and $BAR\nline two");
+  assert.match(as(room, "claude", ["read"]).stdout, /\[Codex\] use `foo` and \$BAR\nline two/);
+  assert.match(as(room, "claude", ["read"]).stdout, /nothing new/);
+  assert.match(as(room, "codex", ["read"]).stdout, /nothing new/);
+});
+
+test("wait returns when a message arrives, and on timeout", async () => {
+  const room = newRoom();
+  setTimeout(() => room.post("codex", "ping"), 300);
+  const child = spawn(BIN, ["wait", "--timeout", "10"], { env: env({ GROUPCHAT_ROOM: room.dir, GROUPCHAT_AGENT: "claude" }) });
+  let out = "";
+  for await (const chunk of child.stdout) out += chunk;
+  assert.match(out, /ping/);
+  assert.match(as(room, "claude", ["wait", "--timeout", "0.5"]).stdout, /nothing new yet/);
+});
+
+test("agents cannot start nested sessions", () => {
+  assert.equal(as(newRoom(), "codex", ["solve this"]).status, 1);
+});
+
+test("three agents answer once each, and it ends when they go quiet", () => {
+  const cwd = tmp();
+  const r = session(cwd, "ok");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(Room.latest(cwd).messages().map((m) => m.from).sort(), ["claude", "codex", "gemini"]);
+});
+
+test("an idle agent is woken by a message, and may leave the reply unanswered", () => {
+  const cwd = tmp();
+  const r = session(cwd, "wake", "-a", "codex,claude");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const room = Room.latest(cwd);
+  assert.deepEqual(room.messages().map((m) => m.text), ["question", "reply"]);
+  assert.match(fs.readFileSync(path.join(room.dir, "turns-claude"), "utf8"), /^fresh\nresumed\n$/);
+});
+
+test("a crashing agent leaves and the rest finish", () => {
+  const r = session(tmp(), "crash");
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /Gemini left: exit code 3/);
+  assert.match(r.stdout, /answer from codex/);
+});
+
+test("agents who forget to post are reminded once", () => {
+  const cwd = tmp();
+  assert.equal(session(cwd, "forgetful").status, 0);
+  assert.equal(Room.latest(cwd).messages().length, 3);
+  const r = session(tmp(), "silent");
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /nobody answered/);
+});
+
+test("the time limit stops hung agents", () => {
+  const r = session(tmp(), "hang", "--minutes", "0.02");
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /time limit/);
+});
+
+const SKIP_FLAGS = {
+  codex: "--dangerously-bypass-approvals-and-sandbox",
+  claude: "bypassPermissions",
+  gemini: "--dangerously-skip-permissions",
+};
+const argsOf = (cwd, who) => fs.readFileSync(path.join(Room.latest(cwd).dir, `args-${who}`), "utf8");
+const settingsWith = (value) => {
+  const file = path.join(tmp(), "settings.json");
+  fs.writeFileSync(file, JSON.stringify(value));
+  return { GROUPCHAT_SETTINGS: file };
+};
+
+test("saved permissions and models reach every agent", () => {
+  const cwd = tmp();
+  const r = sessionWith(settingsWith({ skipPermissions: true, models: { codex: "m1", claude: "m2", gemini: "m3" }, efforts: { codex: "low", claude: "max" } }), cwd, "ok", "-m", "claude=override", "-e", "gemini=high");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  for (const [who, flag] of Object.entries(SKIP_FLAGS)) assert.ok(argsOf(cwd, who).includes(flag), who);
+  assert.match(argsOf(cwd, "codex"), /-m m1/);
+  assert.match(argsOf(cwd, "claude"), /--model override/);
+  assert.match(argsOf(cwd, "gemini"), /--model m3 --effort high/);
+  assert.match(argsOf(cwd, "codex"), /model_reasoning_effort="low"/);
+  assert.match(argsOf(cwd, "claude"), /--effort max/);
+});
+
+test("--no-dangerously-skip-permissions beats saved settings, and checks are on by default", () => {
+  for (const [settings, ...flags] of [[{ skipPermissions: true }, "--no-dangerously-skip-permissions"], [{}], [{ skipPermissions: "false" }]]) {
+    const cwd = tmp();
+    assert.equal(sessionWith(settingsWith(settings), cwd, "ok", ...flags).status, 0);
+    for (const [who, flag] of Object.entries(SKIP_FLAGS)) assert.ok(!argsOf(cwd, who).includes(flag), who);
+  }
+});
+
+test("codex keeps to the project and to local addresses unless checks are off", () => {
+  const cwd = tmp();
+  session(cwd, "ok");
+  assert.match(argsOf(cwd, "codex"), /extends=":workspace".*domains=\{"localhost"="allow","127\.0\.0\.1"="allow"\}.*network_proxy=true/);
+});
+
+test("a missing CLI is noted and the others carry on", () => {
+  const cwd = tmp();
+  const bin = tmp();
+  for (const f of ["codex", "claude", "agent.js"]) fs.symlinkSync(path.join(root, "test/stubs", f), path.join(bin, f));
+  fs.symlinkSync(process.execPath, path.join(bin, "node"));
+  const r = sessionWith({ PATH: `${bin}:/usr/bin:/bin`, HOME: tmp() }, cwd, "ok");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /without Gemini: not installed/);
+});
+
+test("with nothing chosen, each agent runs its newest default model by name", () => {
+  const cwd = tmp();
+  const r = session(cwd, "ok");
+  assert.match(r.stdout, /Codex Sol 1\.10 high.*Claude Opus 9 high.*Gemini Neon 1 high/);
+  assert.match(argsOf(cwd, "codex"), /-m gpt-1\.10-sol -c model_reasoning_effort="high"/);
+  assert.match(argsOf(cwd, "claude"), /--model opus --effort high/);
+  assert.match(argsOf(cwd, "gemini"), /--model gemini-1-neon --effort high/);
+});
+
+test("the shared compaction point reaches each agent in its own terms", () => {
+  const cwd = tmp();
+  sessionWith(settingsWith({ compactAt: 50 }), cwd, "ok");
+  assert.match(argsOf(cwd, "codex"), /model_auto_compact_token_limit=95000/); // half of 95% of 200k
+  assert.match(argsOf(cwd, "claude"), /--autocompact 533000/); // Claude stops 33k short
+  assert.match(argsOf(cwd, "gemini"), /compact-env=50%/);
+});
+
+test("log replays the latest conversation", () => {
+  const cwd = tmp();
+  session(cwd, "ok");
+  const r = spawnSync(BIN, ["log"], { cwd, env: env({}), encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /› \S[^]*answer from codex/);
+});
+
+test("agents see the user's name if there is one", () => {
+  assert.match(kickoff({ me: "codex", others: ["claude"], problem: "hi", name: "Sam" }), /and Sam \(the user\)[^]*\[Sam\] hi$/);
+  assert.match(kickoff({ me: "codex", others: ["claude"], problem: "hi" }), /and the user\.[^]*\[user\] hi$/);
+  const room = newRoom();
+  room.post("you", "one", { name: "Sam" });
+  room.post("you", "two");
+  assert.match(as(room, "claude", ["read"]).stdout, /\[Sam\] one[^]*\[user\] two/);
+});
+
+test("resume continues the latest conversation with the same agents", () => {
+  const cwd = tmp();
+  session(cwd, "ok", "-a", "codex,claude");
+  const r = session(cwd, "ok", "--resume");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const room = Room.latest(cwd);
+  assert.deepEqual(room.messages().map((m) => m.from).sort(), ["claude", "claude", "codex", "codex", "you"]);
+  assert.match(fs.readFileSync(path.join(room.dir, "turns-codex"), "utf8"), /^fresh\n(resumed\n)+$/);
+  assert.match(session(tmp(), "ok", "--resume").stderr, /no conversations to resume/);
+});
+
+test("versions compare by number", () => {
+  assert.deepEqual([isNewer("0.10.0", "0.9.0"), isNewer("0.1.0", "0.1.0"), isNewer("0.1.0", "0.2.0")], [true, false, false]);
+});
+
+test("agents that are signed out or disconnected sit out, unless asked for", () => {
+  const out = tmp();
+  fs.writeFileSync(path.join(out, "agy"), "");
+  const r = sessionWith({ STUB_SIGNED_OUT: out }, tmp(), "ok");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /without Gemini: signed out/);
+  for (const n of ["codex", "claude"]) fs.writeFileSync(path.join(out, n), "");
+  assert.match(sessionWith({ STUB_SIGNED_OUT: out }, tmp(), "ok").stderr, /no agents connected/);
+  const saved = settingsWith({ off: ["codex"] });
+  assert.match(sessionWith(saved, tmp(), "ok").stdout, /without Codex: disconnected/);
+  assert.match(sessionWith(saved, tmp(), "ok", "-a", "codex").stdout, /answer from codex/);
+});
+
+test("one agent leads: whoever is named, or has the most quota left", () => {
+  const first = (...args) => {
+    const cwd = tmp();
+    const r = spawnSync(BIN, args, { cwd, env: env({ STUB_MODE: "ok" }), encoding: "utf8", input: "" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    return Room.latest(cwd).messages()[0].from;
+  };
+  assert.equal(first("solve it, Gemini, with codex"), "gemini");
+  assert.equal(first("solve it"), "claude");
+});

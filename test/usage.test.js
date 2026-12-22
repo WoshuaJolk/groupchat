@@ -5,9 +5,9 @@ import { describeContext, describeQuota, summary } from "../src/usage.js";
 const meter = (quota, context = null) => ({ quota, context, checkedAt: 1 });
 
 test("the tightest limit leads", () => {
-  const m = meter([{ left: 0.79, period: "this week" }, { left: 0.08, period: "for 5 hours" }]);
-  assert.deepEqual(summary(m), { text: "8% left", low: true });
-  assert.equal(describeQuota(m), "8% left for 5 hours  ·  79% left this week");
+  const m = meter([{ used: 0.21, period: "this week" }, { used: 0.92, period: "in 5 hours" }]);
+  assert.deepEqual(summary(m), { text: "92%", low: true });
+  assert.equal(describeQuota(m), "92% used in 5 hours  ·  21% used this week");
 });
 
 test("context shows in the bar only once it is filling up", () => {

@@ -1,11 +1,12 @@
 // The input line at the bottom of a session. createEditor() is the text being
 // typed; createComposer() keeps it pinned below the scrolling conversation.
-import { emitKeypressEvents } from "node:readline";
-import { clean, dim, icon } from "./style.js";
-import { cells, graphemes, rowsOf } from "./width.js";
+import { commandRows, isCommand, matching } from "./commands.js";
+import { clean, command, dim, icon } from "./style.js";
+import { createInput, copy } from "./input.js";
+import { createView } from "./view.js";
+import { cells, graphemes } from "./width.js";
 
 const MAX_ROWS = 8;
-const MAX_HISTORY = 400;
 
 export function createEditor() {
   let before = "";
@@ -80,112 +81,164 @@ export function createEditor() {
     return null;
   };
 
-  // Wrap to `width` cells and keep the cursor's row within view.
+  // Wrap to `width` cells, between words where possible, and keep the cursor's
+  // row within view. A space that does not fit stays unseen at the row's end.
   const view = (width) => {
-    const rows = [""];
+    const all = [...graphemes(before), ...graphemes(after)];
+    const size = (from, to) => all.slice(from, to).reduce((n, g) => n + cells(g), 0);
+    const starts = [0];
     let col = 0;
-    const put = (g) => {
-      if (g === "\n") { rows.push(""); col = 0; return; }
-      if (col + cells(g) > width) { rows.push(""); col = 0; }
-      rows[rows.length - 1] += g;
+    all.forEach((g, i) => {
+      if (g === "\n") { starts.push(i + 1); col = 0; return; }
+      if (g !== " " && col + cells(g) > width) {
+        const word = all.lastIndexOf(" ", i - 1) + 1;
+        starts.push(word > starts.at(-1) ? word : i);
+        col = size(starts.at(-1), i);
+      }
       col += cells(g);
-    };
-    graphemes(before).forEach(put);
-    if (col >= width) { rows.push(""); col = 0; }
-    const cursor = { row: rows.length - 1, col };
-    graphemes(after).forEach(put);
-    const top = Math.max(0, Math.min(cursor.row - MAX_ROWS + 1, rows.length - MAX_ROWS));
-    return { rows: rows.slice(top, top + MAX_ROWS), row: cursor.row - top, col: cursor.col };
+    });
+    if (col >= width) starts.push(all.length);
+    const rows = starts.map((from, r) => {
+      let row = "", used = 0;
+      for (const g of all.slice(from, starts[r + 1])) {
+        if (g === "\n" || used + cells(g) > width) break;
+        row += g;
+        used += cells(g);
+      }
+      return row;
+    });
+    const at = graphemes(before).length;
+    const row = starts.findLastIndex((from) => from <= at);
+    const top = Math.max(0, Math.min(row - MAX_ROWS + 1, rows.length - MAX_ROWS));
+    return { rows: rows.slice(top, top + MAX_ROWS), row: row - top, col: Math.min(width, size(starts[row], at)) };
   };
 
   return {
     key,
     view,
     clear: () => set(""),
+    fill: set,
     get text() { return before + after; },
     // Nothing further down to move to, in the text or in the history.
     get atBottom() { return !pasting && !after.includes("\n") && at === history.length; },
   };
 }
 
-// The block at the bottom: a rule, the input, a rule, the footer line, and the
-// menu's rows when it is open.
-// Also says where the cursor goes within it.
-export function render(editor, { footer, menu = [], placeholder, columns }) {
+// The block at the bottom: who is working, if anyone, the commands while one is
+// being typed, a rule, the input, a rule, the footer line, and the menu's rows
+// when it is open. Also says where the cursor goes within it.
+export function render(editor, { footer, menu = [], working = "", commands = [], placeholder, columns }) {
   const v = editor.view(Math.max(10, columns - 3));
-  const input = editor.text ? v.rows : [dim(placeholder.slice(0, columns - 3))];
+  const input = isCommand(editor.text) ? v.rows.map(command) : editor.text ? v.rows : [dim(placeholder.slice(0, columns - 3))];
   const rule = dim("─".repeat(columns));
   return {
-    lines: ["", rule, ...input.map((r, i) => (i ? "  " : `${icon("you")} `) + r), rule, footer, ...menu],
-    row: 2 + v.row,
+    lines: ["", ...(working ? [working] : []), ...commands, rule, ...input.map((r, i) => (i ? "  " : `${icon("you")} `) + r), rule, footer, ...menu],
+    row: (working ? 3 : 2) + commands.length + v.row,
     col: 2 + v.col,
   };
 }
 
+// The alternate screen, so scrolling is up to us, with mouse events and bracketed
+// paste, which keeps pasted newlines from submitting.
+const TAKE = "\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h";
+const GIVE_BACK = "\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1049l\x1b[?25h";
+const WHEEL_ROWS = 2;
+
 // Owns the terminal while a session runs. The conversation starts at the top and
-// grows down; the block stays on the last rows, with `gap` blank rows between.
-export function createComposer({ footer, menu, placeholder, onSubmit, onQuit }) {
+// scrolls; the block always stays on the last rows. While `setup` is open it
+// takes the place of the block, right under the text.
+export function createComposer({ footer, menu, setup = {}, hidden = () => false, working = () => "", placeholder, onSubmit, onCommand, onQuit }) {
   const { stdin, stdout } = process;
   const editor = createEditor();
-  const printed = [];
-  let height = 0;
-  let gap = 0;
+  const view = createView();
+  let shown = []; // the rows as they are on the screen
+  let height = 0; // of the block
+  let busy = false; // whether the block has a row saying who is working
   let queued = false;
+  let picked = null; // which command is picked out while one is being typed
   let closed = false;
+  let lent = false; // the terminal is in use by another program
+  let copied = null; // a timer, while saying so
 
   const goto = (row, col = 1) => `\x1b[${Math.max(1, row)};${col}H`;
-  const eraseCode = () => `${goto(stdout.rows - height - gap + 1)}\x1b[J`;
-  // Add text to the conversation, then draw the block back on the last rows.
-  // Once the gap is used up, the newlines scroll the conversation up.
-  const advance = (text) => {
-    const { rows, columns } = stdout;
-    const block = render(editor, { footer: footer(columns), menu: menu.lines(), placeholder: placeholder(), columns });
-    const used = text === null ? 0 : rowsOf(text, columns);
-    const room = height + gap - used - block.lines.length;
-    height = block.lines.length;
-    gap = Math.max(0, room);
-    return (text === null ? "" : `${text}\n`) + "\n".repeat(gap) + block.lines.join("\n")
-      + goto(rows - height + block.row + 1, block.col + 1) + (menu.open ? "\x1b[?25l" : "\x1b[?25h");
-  };
+  const picking = () => picked !== null && !menu.open && matching(editor.text).length > 0;
   // Synchronized output, so the terminal never shows a half-drawn frame.
   const write = (code) => stdout.write(`\x1b[?2026h${code}\x1b[?2026l`);
-  const draw = (text) => {
-    const erase = eraseCode();
-    write(erase + advance(text));
-  };
 
-  // After a resize nothing is where it was, so repaint the visible screen.
-  const repaint = () => {
-    if (closed) return;
+  const draw = () => {
     const { rows, columns } = stdout;
-    const tail = [];
-    let left = rows - 5;
-    for (let i = printed.length - 1; i >= 0 && left > 0; i--) {
-      left -= rowsOf(printed[i], columns);
-      if (left >= 0) tail.unshift(printed[i]);
-    }
-    height = 0;
-    gap = rows;
-    write(`${goto(1)}\x1b[J${advance(tail.length ? tail.join("\n") : null)}`);
+    const who = working(columns);
+    busy = Boolean(who);
+    const bare = setup.open || hidden();
+    const block = setup.open ? { lines: ["", ...setup.lines()], row: 0, col: 0 } : bare ? { lines: [""], row: 0, col: 0 } : render(editor, { footer: footer(columns), commands: picking() ? commandRows(editor.text, picked) : [], menu: menu.lines(), working: who, placeholder: placeholder(), columns });
+    height = block.lines.length;
+    const lines = view.show(columns, rows - height);
+    if (copied) block.lines[0] = dim("copied");
+    else if (view.away) block.lines[0] = dim(`↓ ${view.unseen ? `${view.unseen} new` : "latest"}`);
+    if (!setup.open) while (lines.length < rows - height) lines.push("");
+    lines.push(...block.lines);
+    while (lines.length < rows) lines.push("");
+    const now = lines.slice(-rows);
+    // Only the rows that changed.
+    const code = now.map((line, i) => (line === shown[i] ? "" : `${goto(i + 1)}\x1b[0m\x1b[2K${line}\x1b[0m`)).join("");
+    shown = now;
+    write(code + goto(rows - height + block.row + 1, block.col + 1) + (menu.open || bare ? "\x1b[?25l" : "\x1b[?25h"));
   };
-
+  const repaint = () => {
+    if (closed || lent) return;
+    shown = [];
+    draw();
+  };
   const refresh = () => {
-    if (queued || closed) return;
+    if (queued || closed || lent) return;
     queued = true;
-    setImmediate(() => { queued = false; if (!closed) draw(null); });
+    setImmediate(() => { queued = false; if (!closed && !lent) draw(); });
   };
+  // `text` can be a function, for what may have changed by the next repaint.
   const print = (text) => {
-    if (closed) return console.log(text);
-    printed.push(text);
-    if (printed.length > MAX_HISTORY) printed.shift();
-    draw(text);
+    if (closed) return console.log(typeof text === "function" ? text() : text);
+    view.add(text, stdout.columns);
+    refresh();
   };
 
+  const onMouse = (kind, row, col) => {
+    if (kind === "up") view.scroll(WHEEL_ROWS);
+    else if (kind === "down") view.scroll(-WHEEL_ROWS);
+    else if (kind === "press") {
+      if (view.away && row === stdout.rows - height) view.latest();
+      view.select(row, col);
+    } else if (kind === "drag") view.extend(row, col);
+    else if (view.selection) {
+      copy(view.selection, stdout);
+      clearTimeout(copied);
+      copied = setTimeout(() => { copied = null; refresh(); }, 1500);
+    }
+    refresh();
+  };
   const onKey = (str, k) => {
+    view.unselect();
+    if (k.name === "pageup" || k.name === "pagedown") {
+      view.scroll(k.name === "pageup" ? view.page() : -view.page());
+      return refresh();
+    }
+    if (setup.open) {
+      if (k.ctrl && (k.name === "c" || k.name === "d")) return onQuit("quit");
+      setup.key(k).then(refresh);
+      return refresh();
+    }
     // The menu passes on keys it has no use for, so typing goes to the input.
     if (menu.open && menu.key(k)) return refresh();
+    if (picking()) {
+      const fits = matching(editor.text);
+      const by = { up: -1, down: 1 }[k.name];
+      if (by) { picked = (picked + by + fits.length) % fits.length; return refresh(); }
+      if (k.name === "escape") { editor.clear(); return refresh(); }
+      if (k.name === "tab" || (k.name === "return" && !k.meta)) editor.fill(fits[picked]);
+      if (k.name === "tab") { picked = 0; return refresh(); }
+    }
     if (k.name === "down" && editor.atBottom) {
-      menu.enter();
+      if (view.away) view.latest();
+      else menu.enter();
       return refresh();
     }
     if (k.ctrl && k.name === "c") {
@@ -193,35 +246,58 @@ export function createComposer({ footer, menu, placeholder, onSubmit, onQuit }) 
       editor.clear();
     } else if (k.ctrl && k.name === "d" && !editor.text) return onQuit("quit");
     else {
+      const was = editor.text;
       const text = editor.key(str, k);
-      if (text === "/quit" || text === "/exit") return onQuit("quit");
-      if (text) onSubmit(text);
+      // Not for a command brought back with the arrows, which go on to the next.
+      if (editor.text !== was) picked = k.name === "up" || k.name === "down" ? null : 0;
+      const name = text && /^\/[a-z]+$/i.test(text) ? text.toLowerCase() : null;
+      if (text) view.latest();
+      if (name === "/quit" || name === "/exit") return onQuit("quit");
+      if (name) onCommand(name);
+      else if (text) onSubmit(text);
     }
     refresh();
   };
-  const restore = () => { stdout.write("\x1b[?2004l\x1b[?25h"); };
-  const close = () => {
+  const input = createInput(stdin, { onKey: (str, k) => { if (!closed && !lent) onKey(str, k); }, onMouse });
+  const restore = () => { if (!lent) stdout.write(GIVE_BACK); };
+  // Animation redraws only the characters that move, never the whole block.
+  const patch = (row, col, text) => {
+    if (closed || lent || stdout.columns < 40) return;
+    shown[row - 1] = null; // to be drawn in full next time
+    write(`\x1b7${goto(row, col)}${text}\x1b8`);
+  };
+  // Part of the first thing printed, while it is in sight.
+  const touchUp = ({ row, col }, text) => { if (!queued && shown.length && !view.top) patch(row, col, text); };
+  const tick = () => { if (busy && !queued) patch(stdout.rows - height + 2, 1, `${working(stdout.columns)}\x1b[K`); };
+  // Let `use` have the terminal, then draw everything again.
+  const lend = async (use) => {
+    input.stop();
+    restore();
+    lent = true;
+    stdout.write(`${"\n".repeat(stdout.rows - 1)}${goto(1)}\x1b[J`); // keeps what was there in the scrollback
+    await use();
+    lent = false;
+    if (closed) return;
+    stdout.write(TAKE);
+    input.start();
+    repaint();
+  };
+  // Leaves the conversation in the terminal, unless it is about to be shown again.
+  const close = ({ keep = true } = {}) => {
     if (closed) return;
     closed = true;
-    stdout.write(eraseCode());
-    restore();
+    clearTimeout(copied);
     process.off("exit", restore);
-    stdin.off("keypress", onKey);
     stdout.off("resize", repaint);
-    stdin.setRawMode(false);
-    stdin.pause();
+    if (!lent) input.stop();
+    restore();
+    if (keep) stdout.write(`${view.all(stdout.columns).join("\x1b[0m\n")}\x1b[0m\n`);
   };
 
-  emitKeypressEvents(stdin);
-  stdin.setRawMode(true);
-  stdin.resume();
-  stdin.on("keypress", onKey);
+  stdout.write(TAKE);
+  input.start();
   stdout.on("resize", repaint);
   process.on("exit", restore);
-  // Bracketed paste keeps pasted newlines from submitting. The newlines move
-  // what was on screen into the scrollback instead of overwriting it.
-  stdout.write(`\x1b[?2004h${"\n".repeat(stdout.rows - 1)}`);
-  gap = stdout.rows;
-  draw(null);
-  return { print, refresh, close };
+  draw();
+  return { print, refresh, repaint, touchUp, tick, lend, close };
 }

@@ -2,11 +2,20 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { createInterface } from "node:readline";
+// Signed out while a file named after the CLI exists in STUB_SIGNED_OUT.
+if (["login", "auth"].includes(process.argv[2])) {
+  const mark = `${process.env.STUB_SIGNED_OUT ?? "/nonexistent"}/${process.env.STUB_BIN}`;
+  if (process.argv.some((a) => a.endsWith("status"))) process.exit(fs.existsSync(mark) ? 1 : 0);
+  console.log(`${process.env.STUB_BIN}: opening your browser to sign in...`);
+  await new Promise((r) => setTimeout(r, 800));
+  fs.rmSync(mark);
+  process.exit();
+}
 if (process.argv[2] === "debug") {
   const levels = (...l) => l.map((effort) => ({ effort }));
   console.log(JSON.stringify({ models: [
-    { slug: "gpt-1.10-sol", display_name: "Sol 1.10", visibility: "list", context_window: 200000, effective_context_window_percent: 95, supported_reasoning_levels: levels("low", "high", "max", "persistent") },
-    { slug: "gpt-1.9-sol", display_name: "Sol 1.9", visibility: "list", context_window: 200000, effective_context_window_percent: 95, supported_reasoning_levels: levels("low", "high") },
+    { slug: "gpt-1.10-sol", display_name: "GPT-1.10-Sol", visibility: "list", context_window: 200000, effective_context_window_percent: 95, supported_reasoning_levels: levels("low", "high", "max", "persistent") },
+    { slug: "gpt-1.9-sol", display_name: "GPT-1.9 Sol", visibility: "list", context_window: 200000, effective_context_window_percent: 95, supported_reasoning_levels: levels("low", "high") },
     { slug: "secret", visibility: "hide", supported_reasoning_levels: [] },
   ] }));
   process.exit();
@@ -40,31 +49,26 @@ if (process.argv.includes("--input-format")) {
   };
   await answer((q) => ({ type: "control_response", response: { request_id: q.request_id, response: replies[q.request.subtype] } }));
 }
-const me = process.env.TOGETHER_AGENT;
+const me = process.env.GROUPCHAT_AGENT;
 const emit = (e) => console.log(JSON.stringify(e));
 const t = (...a) => {
-  try { return execFileSync("together", a, { encoding: "utf8", input: "" }); } catch (e) { return e.stdout; }
+  try { return execFileSync("groupchat", a, { encoding: "utf8", input: "" }); } catch (e) { return e.stdout; }
 };
-fs.writeFileSync(`${process.env.TOGETHER_ROOM}/args-${me}`, `${process.argv.slice(2).join(" ")} compact-env=${process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE}`);
+fs.writeFileSync(`${process.env.GROUPCHAT_ROOM}/args-${me}`, `${process.argv.slice(2).join(" ")} compact-env=${process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE}`);
 const resumed = process.argv.some((a) => ["resume", "--resume", "--conversation"].includes(a));
-fs.appendFileSync(`${process.env.TOGETHER_ROOM}/turns-${me}`, resumed ? "resumed\n" : "fresh\n");
+fs.appendFileSync(`${process.env.GROUPCHAT_ROOM}/turns-${me}`, resumed ? "resumed\n" : "fresh\n");
 if (me === "codex") emit({ type: "thread.started", thread_id: "s-codex" });
 if (me === "claude") emit({ type: "system", session_id: "s-claude" });
 if (me === "gemini") emit({ event: "init", conversation_id: "s-gemini" });
 
+const prompt = me === "gemini" ? process.argv.at(-1) : fs.readFileSync(0, "utf8");
 const mode = process.env.STUB_MODE;
 if (mode === "crash" && me === "gemini") process.exit(3);
 if (mode === "silent") process.exit(0);
-if (mode === "shrug" && resumed) process.exit(0); // woken, nothing to add
+if (mode === "forgetful" && !prompt.includes("Nobody has answered")) process.exit(0);
+if (mode === "slow") await new Promise((r) => setTimeout(r, me === "claude" ? 1000 : me === "codex" ? 1500 : 2500));
 if (mode === "hang") setInterval(() => {}, 1000);
-else if (["wake", "shrug"].includes(mode) && !resumed && me === "codex") {
-  t("done", "early"); // must be woken by claude's later question
-} else if (["wake", "shrug"].includes(mode) && !resumed && me === "claude") {
-  setTimeout(() => {
-    t("say", "question");
-    if (mode === "shrug") t("done", "finished");
-  }, 1500);
-} else {
-  if (!resumed) t("say", `take from ${me}`);
-  for (let i = 0; i < 10 && !t("done", `answer from ${me}`).includes("signed off."); i++);
-}
+else if (mode === "wake") {
+  // claude leads and asks, codex replies, and claude is woken but stays silent
+  if (!resumed) t("say", me === "claude" ? "question" : "reply");
+} else if (!resumed || prompt.includes("[user]") || mode === "forgetful") t("say", `answer from ${me}`);

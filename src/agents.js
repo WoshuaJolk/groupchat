@@ -1,14 +1,28 @@
 // One adapter per CLI: how to start or resume a headless turn, and how to read
-// its JSON event stream. parse() returns { session?, activity?, error?, context? }.
+// its JSON event stream. parse() returns { session?, actions?, error?,
+// context? }; for actions see activity.js.
+//
 // `compact` is { percent, window }: how full the context may get, and its size.
+import { toolKind } from "./activity.js";
+
+// Codex may write in the project folder and open local previews, but not reach
+// the internet.
+const CODEX_SANDBOX = [
+  'default_permissions="groupchat"',
+  'permissions.groupchat.extends=":workspace"',
+  "permissions.groupchat.network.enabled=true",
+  'permissions.groupchat.network.domains={"localhost"="allow","127.0.0.1"="allow"}',
+  "features.network_proxy=true", // without it, the list of domains is not enforced
+].flatMap((setting) => ["-c", setting]);
+
 export const AGENTS = {
   codex: {
     bin: "codex",
     color: 36,
-    command({ prompt, session, yolo, model, effort, compact }) {
+    command({ prompt, session, skipPermissions, model, effort, compact }) {
       const args = ["exec", "--json", "--skip-git-repo-check"];
-      if (yolo) args.push("--dangerously-bypass-approvals-and-sandbox");
-      else args.push("-s", "workspace-write", "-c", 'approval_policy="never"');
+      if (skipPermissions) args.push("--dangerously-bypass-approvals-and-sandbox");
+      else args.push(...CODEX_SANDBOX, "-c", 'approval_policy="never"');
       if (model) args.push("-m", model);
       if (effort) args.push("-c", `model_reasoning_effort="${effort}"`);
       if (compact.window) args.push("-c", `model_auto_compact_token_limit=${Math.floor(compact.window * compact.percent / 100)}`);
@@ -17,9 +31,10 @@ export const AGENTS = {
     },
     parse(e) {
       if (e.type === "thread.started") return { session: e.thread_id };
-      if (e.type === "item.started" && e.item?.type === "command_execution") return { activity: `$ ${e.item.command}` };
+      if (e.type === "item.started" && e.item?.type === "command_execution") return { actions: [{ kind: "run", what: e.item.command }] };
+      if (e.type === "item.started" && e.item?.type === "web_search") return { actions: [{ kind: "search", what: "the web" }] };
       if (e.type === "item.completed" && e.item?.type === "file_change") {
-        return { activity: `edit ${(e.item.changes ?? []).map((c) => c.path).join(", ")}` };
+        return { actions: (e.item.changes ?? []).map((c) => ({ kind: "edit", what: c.path })) };
       }
       // Plain "error" events are only warnings, such as a changed model.
       if (e.type === "turn.failed") return { error: e.error?.message ?? "turn failed" };
@@ -30,9 +45,9 @@ export const AGENTS = {
   claude: {
     bin: "claude",
     color: 33,
-    command({ prompt, session, yolo, model, effort, compact }) {
+    command({ prompt, session, skipPermissions, model, effort, compact }) {
       const args = ["-p", "--output-format", "stream-json", "--verbose"];
-      args.push("--permission-mode", yolo ? "bypassPermissions" : "auto");
+      args.push("--permission-mode", skipPermissions ? "bypassPermissions" : "auto");
       if (model) args.push("--model", model);
       if (effort) args.push("--effort", effort);
       if (compact.window) {
@@ -41,7 +56,7 @@ export const AGENTS = {
         args.push("--autocompact", String(Math.max(100_000, Math.min(window, compact.window))));
       }
       if (session) args.push("--resume", session);
-      args.push("--allowedTools", "Bash(together:*)");
+      args.push("--allowedTools", "Bash(groupchat:*)");
       return { args, stdin: prompt };
     },
     parse(e) {
@@ -50,9 +65,8 @@ export const AGENTS = {
       if (e.type === "assistant") {
         const tools = (e.message?.content ?? []).filter((c) => c.type === "tool_use");
         if (tools.length) {
-          out.activity = tools.map((t) => t.input?.command
-            ? `$ ${t.input.command}`
-            : `${t.name.toLowerCase()} ${t.input?.file_path ?? t.input?.pattern ?? ""}`).join("; ");
+          out.actions = tools.map((t) => (t.name === "Bash" ? { kind: "run", what: t.input?.command ?? "" }
+            : { kind: toolKind(t.name), what: t.input?.file_path ?? t.input?.pattern ?? t.input?.query ?? t.name }));
         }
       }
       const u = e.parent_tool_use_id ? null : e.message?.usage; // subagents have their own
@@ -68,11 +82,11 @@ export const AGENTS = {
   gemini: {
     bin: "agy",
     color: 35,
-    command({ prompt, session, yolo, model, effort, compact }) {
+    command({ prompt, session, skipPermissions, model, effort, compact }) {
       // --no-server: a shared server would not carry this process's environment,
       // which is how the agent's shell knows its room and name.
       const args = ["--no-server", "--output-format", "stream-json"];
-      if (yolo) args.push("--dangerously-skip-permissions");
+      if (skipPermissions) args.push("--dangerously-skip-permissions");
       else args.push("--mode", "auto");
       if (model) args.push("--model", model);
       // agy rejects an effort alongside a model name that already includes one.
@@ -86,7 +100,8 @@ export const AGENTS = {
       const step = e.step_update;
       if (step?.step_type === "tool" && step.state === "ACTIVE") {
         const p = step.tool_info?.parameters ?? {};
-        out.activity = p.CommandLine ? `$ ${p.CommandLine}` : `${step.tool_name} ${p.Path ?? p.TargetFile ?? p.AbsolutePath ?? ""}`;
+        out.actions = [p.CommandLine ? { kind: "run", what: p.CommandLine }
+          : { kind: toolKind(step.tool_name), what: p.Path ?? p.TargetFile ?? p.AbsolutePath ?? step.tool_name }];
       }
       // agy does not say how large the window is, only how much is in it.
       const u = step?.usage;

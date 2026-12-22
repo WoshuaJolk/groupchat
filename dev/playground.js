@@ -21,7 +21,7 @@ function start() {
 let timer;
 for (const dir of ["../src", "../dev"]) {
   fs.watch(new URL(dir, import.meta.url), (_, file) => {
-    if (!file?.endsWith(".js")) return; // the window itself writes theme.json
+    if (!/\.js(on)?$/.test(file ?? "")) return;
     clearTimeout(timer);
     timer = setTimeout(() => {
       if (!child) return start();

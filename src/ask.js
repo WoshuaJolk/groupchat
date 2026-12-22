@@ -49,7 +49,7 @@ export function askClaude(subtypes, model) {
 }
 
 export const askCodex = (method) => converse("codex", ["app-server"], [
-  { id: 0, method: "initialize", params: { clientInfo: { name: "together", version: "0.1.0" } } },
+  { id: 0, method: "initialize", params: { clientInfo: { name: "groupchat", version: "0.1.0" } } },
 ], (event, send) => {
   if (event.id === 0) {
     send({ method: "initialized" });

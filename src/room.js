@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-export const HUMAN = "you";
+export const USER = "you";
 
 export class Room {
   constructor(dir) {
@@ -13,7 +13,7 @@ export class Room {
   }
 
   static create(cwd, { problem, agents }) {
-    const base = path.join(cwd, ".together");
+    const base = path.join(cwd, ".groupchat");
     fs.mkdirSync(base, { recursive: true });
     fs.writeFileSync(path.join(base, ".gitignore"), "*\n");
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -25,7 +25,7 @@ export class Room {
   }
 
   static latest(cwd) {
-    const base = path.join(cwd, ".together");
+    const base = path.join(cwd, ".groupchat");
     if (!fs.existsSync(base)) return null;
     const names = fs.readdirSync(base)
       .filter((n) => fs.existsSync(path.join(base, n, "room.json")))
@@ -37,9 +37,10 @@ export class Room {
     return JSON.parse(fs.readFileSync(path.join(this.dir, "room.json"), "utf8"));
   }
 
-  // kind: "say" (conversation), "done" (sign-off) or "system" (room notices)
-  post(from, text, { kind = "say" } = {}) {
-    const msg = { at: new Date().toISOString(), from, kind, text };
+  // name: what the user goes by, if they gave one
+  // kind: "say" (conversation) or "system" (room notices)
+  post(from, text, { kind = "say", name } = {}) {
+    const msg = { at: new Date().toISOString(), from, name, kind, text };
     fs.appendFileSync(this.logFile, JSON.stringify(msg) + "\n");
     return msg;
   }
@@ -62,6 +63,19 @@ export class Room {
     }
   }
 
+  // The agent's own conversation, so that it can be picked up again.
+  sessionFile(who) {
+    return path.join(this.dir, `session-${who}`);
+  }
+
+  session(who) {
+    try {
+      return fs.readFileSync(this.sessionFile(who), "utf8") || null;
+    } catch {
+      return null;
+    }
+  }
+
   unread(who) {
     return this.messages().slice(this.cursor(who)).filter((m) => m.from !== who);
   }
@@ -72,18 +86,8 @@ export class Room {
     fs.writeFileSync(this.cursorFile(who), String(all.length));
     return fresh;
   }
-
-  // Done means your latest word was a sign-off; speaking again reopens it.
-  isDone(who) {
-    return this.messages().findLast((m) => m.from === who)?.kind === "done";
-  }
-
-  signOff(who) {
-    return this.messages().findLast((m) => m.from === who && m.kind === "done")?.text ?? null;
-  }
 }
 
-export function format(m) {
-  const tag = m.kind === "done" ? " (done)" : "";
-  return `[${m.from}${tag}] ${m.text}`;
-}
+export const title = (name) => name[0].toUpperCase() + name.slice(1);
+
+export const format = (m) => `[${m.from === USER ? m.name || "user" : title(m.from)}] ${m.text}`;

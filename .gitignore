@@ -1,3 +1,5 @@
 node_modules/
-.together/
+.groupchat/
 .DS_Store
+site/install
+site/.vercel/

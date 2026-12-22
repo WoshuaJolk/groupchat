@@ -61,3 +61,21 @@ test("long text wraps and the cursor's row stays in view", () => {
   press(ed, "a", { ctrl: true });
   assert.equal(ed.view(10).row, 0);
 });
+
+test("lines break between words, with no space left at the start of the next", () => {
+  const ed = createEditor();
+  const typed = "hello there this is a long message";
+  type(ed, typed);
+  assert.deepEqual(ed.view(11), { rows: ["hello there", "this is a ", "long ", "message"], row: 3, col: 7 });
+  // Wherever the cursor is, it sits on the character it is in front of.
+  for (let i = typed.length - 1; i >= 0; i--) {
+    press(ed, "left");
+    const { rows, row, col } = ed.view(11);
+    assert.equal(rows[row][col] ?? " ", typed[i]);
+  }
+  const lines = createEditor();
+  type(lines, "ab");
+  press(lines, "enter");
+  type(lines, "cd ");
+  assert.deepEqual(lines.view(2), { rows: ["ab", "cd", ""], row: 2, col: 0 });
+});

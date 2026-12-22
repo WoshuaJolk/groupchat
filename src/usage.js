@@ -1,4 +1,4 @@
-// How much each agent has left: its account's quota and its context window.
+// How much each agent has used of its account's quota and its context window.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,15 +6,15 @@ import { askClaude, askCodex, run } from "./ask.js";
 
 const FRESH_MS = 60_000;
 
-const period = (minutes) => (minutes >= 1440 ? (minutes === 10080 ? "this week" : `for ${Math.round(minutes / 1440)} days`)
-  : `for ${Math.round(minutes / 60)} hours`);
+const period = (minutes) => (minutes >= 1440 ? (minutes === 10080 ? "this week" : `in ${Math.round(minutes / 1440)} days`)
+  : `in ${Math.round(minutes / 60)} hours`);
 
-// Each returns [{ left (0 to 1), period, resets }], empty if there is no limit.
+// Each returns [{ used (0 to 1), period, resets }], empty if there is no limit.
 const QUOTAS = {
   async codex() {
     const { rateLimits } = await askCodex("account/rateLimits/read") ?? {};
     return [rateLimits?.primary, rateLimits?.secondary].filter(Boolean).map((w) => ({
-      left: 1 - w.usedPercent / 100, period: period(w.windowDurationMins), resets: w.resetsAt && new Date(w.resetsAt * 1000),
+      used: w.usedPercent / 100, period: period(w.windowDurationMins), resets: w.resetsAt && new Date(w.resetsAt * 1000),
     }));
   },
   async claude(meter, model) {
@@ -23,14 +23,14 @@ const QUOTAS = {
     if (window) meter.windows[model] = window;
     const limits = answers.get_usage?.rate_limits;
     return [[limits?.five_hour, 300], [limits?.seven_day, 10080]].filter(([w]) => w).map(([w, minutes]) => ({
-      left: 1 - w.utilization / 100, period: period(minutes), resets: w.resets_at && new Date(w.resets_at),
+      used: w.utilization / 100, period: period(minutes), resets: w.resets_at && new Date(w.resets_at),
     }));
   },
   async gemini() {
     const { command } = JSON.parse(await run("agy", ["usage", "--json"]));
     const group = command.data.groups.find((g) => g.name.startsWith("Gemini"));
     return (group?.buckets ?? []).filter((b) => b.remaining_fraction !== undefined).map((b) => ({
-      left: b.remaining_fraction, period: period(b.window === "weekly" ? 10080 : parseInt(b.window, 10) * 60),
+      used: 1 - b.remaining_fraction, period: period(b.window === "weekly" ? 10080 : parseInt(b.window, 10) * 60),
       resets: b.reset_time && new Date(b.reset_time),
     }));
   },
@@ -73,7 +73,7 @@ function when(date) {
 }
 
 // The tightest limit is the one that will stop an agent.
-export const lowest = (meter) => (meter.quota.length ? Math.max(0, Math.min(...meter.quota.map((q) => q.left))) : null);
+export const highest = (meter) => (meter.quota.length ? Math.max(...meter.quota.map((q) => q.used)) : null);
 
 export function describeContext({ context }) {
   if (!context) return "empty";
@@ -83,13 +83,13 @@ export function describeContext({ context }) {
 
 export function describeQuota(meter) {
   if (!meter.quota.length) return meter.checkedAt ? "no limit reported" : "checking…";
-  return [...meter.quota].sort((a, b) => a.left - b.left)
-    .map((q) => `${percent(Math.max(0, q.left))} left ${q.period}${q.resets ? `, resets ${when(q.resets)}` : ""}`).join("  ·  ");
+  return [...meter.quota].sort((a, b) => b.used - a.used)
+    .map((q) => `${percent(q.used)} used ${q.period}${q.resets ? `, resets ${when(q.resets)}` : ""}`).join("  ·  ");
 }
 
-// The short form for the bar, such as "82% left", plus context once it matters.
+// The short form for the bar, such as "18%", plus context once it matters.
 export function summary(meter) {
-  const left = lowest(meter);
+  const used = highest(meter);
   const full = meter.context?.window ? meter.context.used / meter.context.window : 0;
-  return { text: [left === null ? "" : `${percent(left)} left`, full >= 0.6 ? `context ${percent(full)}` : ""].filter(Boolean).join(" "), low: left !== null && left <= 0.1 };
+  return { text: [used === null ? "" : percent(used), full >= 0.6 ? `context ${percent(full)}` : ""].filter(Boolean).join(" "), low: used !== null && used >= 0.9 };
 }

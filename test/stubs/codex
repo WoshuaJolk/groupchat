@@ -1,2 +1,2 @@
 #!/bin/sh
-exec node "$(dirname "$0")/agent.js" "$@"
+STUB_BIN=codex exec node "$(dirname "$0")/agent.js" "$@"

@@ -1,0 +1,57 @@
+// Whether each agent can take part, and setting up the ones that cannot.
+// Disconnecting only leaves the chat; nobody is signed out of an account.
+import { spawn } from "node:child_process";
+import os from "node:os";
+import path from "node:path";
+import { AGENTS } from "./agents.js";
+import { run } from "./ask.js";
+
+// Where installers put things, which a terminal may not know about yet.
+const LOCAL_BIN = path.join(os.homedir(), ".local/bin");
+if (!(process.env.PATH ?? "").split(path.delimiter).includes(LOCAL_BIN)) process.env.PATH += path.delimiter + LOCAL_BIN;
+
+// The makers' own installers, which only touch the home folder.
+const ACCOUNT = {
+  codex: { status: ["login", "status"], login: ["login"], install: "curl -fsSL https://chatgpt.com/codex/install.sh | sh" },
+  claude: { status: ["auth", "status"], login: ["auth", "login"], install: "curl -fsSL https://claude.ai/install.sh | bash" },
+  gemini: { status: ["login", "--status"], login: ["login"], install: "curl -fsSL https://antigravity.google/cli/install.sh | bash" },
+};
+export const installCommand = (name) => ACCOUNT[name].install;
+
+// "on", "signed out" or "not installed". If a CLI cannot say, let it try.
+export async function check(name) {
+  try {
+    await run(AGENTS[name].bin, ACCOUNT[name].status);
+  } catch (e) {
+    if (e.code === "ENOENT") return "not installed";
+    if (e.code === 1) return "signed out";
+  }
+  return "on";
+}
+
+const inTerminal = (command, args, options) => new Promise((resolve) => {
+  spawn(command, args, { stdio: "inherit", ...options }).on("error", resolve).on("close", resolve);
+});
+
+// Installs the CLI if need be, then runs its own sign-in if need be. `lend`
+// hands over the terminal for as long as that takes. Resolves with check().
+export async function connect(name, lend) {
+  let now = await check(name);
+  if (now === "on") return now;
+  await lend(async () => {
+    if (now === "not installed") {
+      console.log(`$ ${installCommand(name)}\n`);
+      await inTerminal(installCommand(name), [], {
+        shell: true, env: { ...process.env, CODEX_NON_INTERACTIVE: "1" }, // or it offers to start Codex
+      });
+      now = await check(name);
+      if (now === "not installed") {
+        console.log("\nThat did not work. Press enter to go back.");
+        await new Promise((resolve) => process.stdin.resume().once("data", resolve));
+        process.stdin.pause();
+      }
+    }
+    if (now === "signed out") await inTerminal(AGENTS[name].bin, ACCOUNT[name].login);
+  });
+  return check(name);
+}

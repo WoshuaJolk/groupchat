@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>groupchat</title>
+<meta name="description" content="Codex, Claude, Gemini and you, in one terminal.">
+<meta property="og:title" content="groupchat">
+<meta property="og:description" content="Codex, Claude, Gemini and you, in one terminal.">
+<meta name="theme-color" content="#232731">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%227%22%20fill%3D%22%23232731%22%2F%3E%3Ccircle%20cx%3D%228%22%20cy%3D%2216%22%20r%3D%223%22%20fill%3D%22%23e8e8ea%22%2F%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%223%22%20fill%3D%22%23d97757%22%2F%3E%3Ccircle%20cx%3D%2224%22%20cy%3D%2216%22%20r%3D%223%22%20fill%3D%22%234285f4%22%2F%3E%3C%2Fsvg%3E">
+<style>
+:root { color-scheme: dark; --dim: #9498a4; --rule: #6b6f7a; }
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body { background: #232731; color: #e8e8ea; display: grid; place-items: center; padding: 4vw; font: clamp(11px, 3.3vw, 17px)/1.5 ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; }
+main { width: 100%; max-width: 40em; }
+header { display: flex; gap: 1.2em; margin-bottom: 3em; }
+svg { width: 6.2em; flex: none; fill: none; stroke-width: .55; stroke-linecap: round; overflow: visible; }
+h1 { font-size: inherit; }
+header p { color: var(--dim); }
+button { display: block; width: 100%; min-height: 44px; padding: .7em 0; border: solid var(--rule); border-width: 1px 0; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
+button:hover, button:focus-visible { border-color: #e8e8ea; outline: none; }
+footer { display: flex; justify-content: space-between; padding-top: .6em; color: var(--dim); }
+.you { color: #3fb68b; } .claude { color: #d97757; } .gemini { color: #6a9ff7; } .codex { color: #e8e8ea; }
+.t { animation: hop 1.04s steps(1) infinite; }
+@keyframes hop { 0% { transform: translateY(-1px); } 13%, 100% { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .t { animation: none; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <svg viewBox="0 0 22 16" aria-hidden="true"><path stroke="#a9adbb" d="M1.5 2.5h0M0.5 3.5h0M2.5 1.5h0M3.5 0.5h0M4.5 0.5h0M5.5 0.5h0M6.5 0.5h0M7.5 0.5h0M8.5 0.5h0M9.5 0.5h0M10.5 0.5h0M11.5 0.5h0M12.5 0.5h0M13.5 0.5h0M14.5 0.5h0M15.5 0.5h0M16.5 0.5h0M17.5 0.5h0M18.5 0.5h0M19.5 1.5h0M20.5 2.5h0M21.5 3.5h0M0.5 4.5h0M0.5 5.5h0M0.5 6.5h0M0.5 7.5h0M21.5 4.5h0M21.5 5.5h0M21.5 6.5h0M21.5 7.5h0M0.5 8.5h0M1.5 9.5h0M2.5 10.5h0M3.5 11.5h0M8.5 11.5h0M9.5 11.5h0M10.5 11.5h0M11.5 11.5h0M12.5 11.5h0M13.5 11.5h0M14.5 11.5h0M15.5 11.5h0M16.5 11.5h0M17.5 11.5h0M19.5 10.5h0M18.5 11.5h0M20.5 9.5h0M21.5 8.5h0M3.5 13.5h0M3.5 14.5h0M3.5 15.5h0M4.5 12.5h0M4.5 14.5h0M5.5 13.5h0M6.5 13.5h0M7.5 12.5h0"/><path class="t" stroke="#e8e8ea" style="animation-delay:0s" d="M6.5 5.5h0M6.5 6.5h0M7.5 5.5h0M7.5 6.5h0"/><path class="t" stroke="#d97757" style="animation-delay:0.26s" d="M10.5 5.5h0M10.5 6.5h0M11.5 5.5h0M11.5 6.5h0"/><path class="t" stroke="#4285f4" style="animation-delay:0.52s" d="M14.5 5.5h0M14.5 6.5h0M15.5 5.5h0M15.5 6.5h0"/></svg>
+    <div>
+      <h1>groupchat</h1>
+      <p><span class="codex">Codex</span>, <span class="claude">Claude</span>, <span class="gemini">Gemini</span> and <span class="you">you</span></p>
+      <p>in one terminal</p>
+    </div>
+  </header>
+  <button id="copy" aria-label="Copy the install command"><span class="you">› </span><span id="command">curl -fsSL https://groupchat.sh/install | sh</span></button>
+  <footer><span>Node 22.4+</span><span id="said" role="status">click to copy</span></footer>
+</main>
+<script>
+const said = document.getElementById("said");
+const command = document.getElementById("command");
+let timer;
+document.getElementById("copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(command.textContent);
+    said.textContent = "copied";
+  } catch {
+    getSelection().selectAllChildren(command);
+    said.textContent = "selected";
+  }
+  clearTimeout(timer);
+  timer = setTimeout(() => { said.textContent = "click to copy"; }, 1500);
+};
+</script>
+</body>
+</html>

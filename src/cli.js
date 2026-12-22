@@ -3,17 +3,21 @@ import path from "node:path";
 import { text as readAll } from "node:stream/consumers";
 import { parseArgs } from "node:util";
 import { AGENTS } from "./agents.js";
-import { format, Room } from "./room.js";
+import { format, USER, Room } from "./room.js";
 import { run } from "./run.js";
 import { loadSettings } from "./settings.js";
-import { detectBackground, message } from "./style.js";
+import { detectBackground, message, red } from "./style.js";
+import { install, restart } from "./update.js";
 
 const HELP = `Put Codex, Claude and Gemini on the same problem.
 
-  together                                 open, then type the problem
-  together "fix the flaky test in auth"    start right away (or pipe it on stdin)
-  together log                             show the latest conversation here
-  together settings                        choose models, effort, auto-compact, yolo and colours
+  groupchat                                open, then type the problem
+  groupchat "fix the flaky test in auth"   start right away (or pipe it on stdin)
+  groupchat --resume                       reopen the latest conversation here
+  groupchat log                            show the latest conversation here
+  groupchat settings                       choose models, effort, permissions and your name
+
+While it is open: ↓ for the menu, / for commands
 
 Options
   -a, --agents LIST    who takes part (default: codex,claude,gemini)
@@ -21,26 +25,27 @@ Options
   -e, --effort A=E     thinking effort for one agent, e.g. -e codex=high (repeatable)
       --compact-at N   compact an agent's context at N% full (default: 80)
   -C, --cd DIR         directory to work in (default: here)
-  -q, --quiet          show only messages, not the commands agents run
+  -v, --verbose        show every command and file in the chat
       --max-turns N    turns per agent before it is dropped (default: 12)
-      --minutes N      overall time limit (default: 30)
-      --yolo           no sandbox and no permission checks, for every agent
-      --no-yolo        keep the checks on, whatever your settings say
+      --minutes N      pause after N minutes without a word from you (default: 30)
+      --dangerously-skip-permissions
+                       no sandbox and no permission checks, for every agent
+      --no-dangerously-skip-permissions
+                       keep the checks on, whatever your settings say
 
 Used by the agents, inside a session
-  together say [TEXT]                post a message (text or stdin)
-  together read                      show unread messages
-  together wait [--timeout SECONDS]  block until there is something to read
-  together done [TEXT]               sign off with a final answer`;
+  groupchat say [TEXT]                post a message (text or stdin)
+  groupchat read                      show unread messages
+  groupchat wait [--timeout SECONDS]  block until there is something to read`;
 
-const ROOM_COMMANDS = { say, read, wait, done };
+const ROOM_COMMANDS = { say, read, wait };
 
 export async function main(argv) {
   const [first, ...rest] = argv;
-  if (process.env.TOGETHER_ROOM) {
+  if (process.env.GROUPCHAT_ROOM) {
     if (Object.hasOwn(ROOM_COMMANDS, first)) return ROOM_COMMANDS[first](seat(), rest);
     // Stops an agent from recursively starting more agents.
-    throw new Error("inside a session, use: say, read, wait, done");
+    throw new Error("inside a session, use: say, read, wait");
   }
   if (first === "log" && !rest.length) return showLog();
   if (first === "settings" && !rest.length) return void await import("../dev/playground.js");
@@ -51,20 +56,22 @@ export async function main(argv) {
 }
 
 async function start(argv) {
-  const { values: o, positionals } = parseArgs({
+  const { values: o, positionals, tokens } = parseArgs({
     args: argv,
+    tokens: true,
     allowPositionals: true,
     allowNegative: true,
     options: {
-      agents: { type: "string", short: "a", default: Object.keys(AGENTS).join(",") },
+      agents: { type: "string", short: "a" },
       model: { type: "string", short: "m", multiple: true, default: [] },
       effort: { type: "string", short: "e", multiple: true, default: [] },
       "compact-at": { type: "string" },
       cd: { type: "string", short: "C", default: "." },
-      quiet: { type: "boolean", short: "q", default: false },
+      verbose: { type: "boolean", short: "v", default: false },
       "max-turns": { type: "string", default: "12" },
       minutes: { type: "string", default: "30" },
-      yolo: { type: "boolean" },
+      "dangerously-skip-permissions": { type: "boolean" },
+      resume: { type: "boolean", short: "r", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -75,26 +82,35 @@ async function start(argv) {
     return 1;
   }
 
-  const requested = [...new Set(o.agents.split(",").map((s) => s.trim()).filter(Boolean))];
-  for (const n of requested) known(n);
-  const names = requested.filter((n) => onPath(AGENTS[n].bin));
-  const absent = requested.filter((n) => !names.includes(n));
-  if (names.length < 2) throw new Error("need at least two agents");
+  const cwd = path.resolve(o.cd);
+  if (!fs.existsSync(cwd)) throw new Error(`no such directory: ${cwd}`);
+  const room = o.resume ? Room.latest(cwd) : null;
+  if (o.resume && !room) throw new Error("no conversations to resume in this directory");
+
+  const team = o.agents?.split(",") ?? room?.info.agents ?? Object.keys(AGENTS);
+  const names = [...new Set(team.map((s) => s.trim()).filter(Boolean))];
+  for (const n of names) known(n);
+  if (!names.length) throw new Error("--agents wants at least one name");
 
   const settings = loadSettings();
   const models = { ...settings.models, ...perAgent(o.model, "--model") };
   const efforts = { ...settings.efforts, ...perAgent(o.effort, "--effort") };
   const compactAt = Number(o["compact-at"] ?? settings.compactAt);
   if (!(compactAt >= 10 && compactAt <= 95)) throw new Error("--compact-at wants a number from 10 to 95");
-  const choices = { models, efforts, compactAt, yolo: o.yolo ?? settings.yolo };
-  const cwd = path.resolve(o.cd);
-  if (!fs.existsSync(cwd)) throw new Error(`no such directory: ${cwd}`);
-
-  return run({
-    problem, names, absent, cwd, choices, quiet: o.quiet,
+  const choices = { models, efforts, compactAt, skipPermissions: o["dangerously-skip-permissions"] ?? settings.skipPermissions, name: settings.name, off: o.agents ? [] : settings.off };
+  const start = (problem, room) => run({
+    problem, room, names, cwd, choices, verbose: o.verbose,
     maxTurns: positive(o["max-turns"], "--max-turns"),
     minutes: positive(o.minutes, "--minutes"),
   });
+  let result = await start(problem, room);
+  while (result.fresh) result = await start("", null);
+  if (!result.update) return result;
+  if (!install()) console.log(red("could not update, so this is still the old version"));
+  // Same options again, minus the problem, which is part of the conversation.
+  const words = new Set(tokens.filter((t) => t.kind !== "option").map((t) => t.index));
+  const args = argv.filter((a, i) => !words.has(i) && a !== "--resume" && a !== "-r");
+  return restart(args, Boolean(result.room));
 }
 
 // ["claude=opus"] -> { claude: "opus" }
@@ -117,26 +133,20 @@ function positive(value, flag) {
   return n;
 }
 
-function onPath(bin) {
-  return (process.env.PATH ?? "").split(path.delimiter).some((d) => {
-    try { fs.accessSync(path.join(d, bin), fs.constants.X_OK); return true; } catch { return false; }
-  });
-}
-
 async function showLog() {
   const room = Room.latest(process.cwd());
   if (!room) throw new Error("no conversations in this directory");
   await detectBackground();
-  console.log(room.info.problem);
+  console.log(message({ from: USER, text: room.info.problem }));
   for (const m of room.messages()) console.log(message(m));
 }
 
 // --- commands the agents run ---
 
 function seat() {
-  const me = process.env.TOGETHER_AGENT;
-  if (!me) throw new Error("TOGETHER_AGENT is not set");
-  return { room: new Room(process.env.TOGETHER_ROOM), me };
+  const me = process.env.GROUPCHAT_AGENT;
+  if (!me) throw new Error("GROUPCHAT_AGENT is not set");
+  return { room: new Room(process.env.GROUPCHAT_ROOM), me };
 }
 
 const show = (messages) => console.log(messages.map(format).join("\n\n"));
@@ -168,24 +178,7 @@ async function wait({ room, me }, args) {
   const until = Date.now() + seconds * 1000;
   while (Date.now() < until) {
     if (room.unread(me).length) return read({ room, me });
-    if (room.info.agents.every((a) => a === me || room.isDone(a))) {
-      console.log("nothing new, and everyone else has signed off.");
-      return;
-    }
     await new Promise((r) => setTimeout(r, 250));
   }
   console.log("nothing new yet. Keep working, wait again, or end your turn: you will be woken when someone posts.");
-}
-
-async function done({ room, me }, args) {
-  const text = await body(args);
-  // Refuse to sign off past a message the agent has not seen.
-  const fresh = room.take(me);
-  if (fresh.some((m) => m.kind === "say")) {
-    console.log("Not signed off yet: these arrived first. If they change nothing, just run `together done` again.\n");
-    show(fresh);
-    return 1;
-  }
-  room.post(me, text, { kind: "done" });
-  console.log("signed off.");
 }

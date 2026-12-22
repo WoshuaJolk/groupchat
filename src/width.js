@@ -5,5 +5,40 @@ const WIDE = /\p{Emoji_Presentation}|\ufe0f|[\u1100-\u115f\u2e80-\u303e\u3041-\u
 export const graphemes = (s) => [...segmenter.segment(s)].map((g) => g.segment);
 export const cells = (g) => (WIDE.test(g) ? 2 : 1);
 export const widthOf = (s) => graphemes(s.replace(/\x1b\[[0-9;]*m/g, "")).reduce((n, g) => n + cells(g), 0);
-export const rowsOf = (s, columns) =>
-  s.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(widthOf(line) / columns)), 0);
+
+const SGR = /(\x1b\[[0-9;]*m)/;
+// Text cut into rows of the terminal, each starting in the style it is cut in.
+export function wrapRows(text, columns) {
+  const rows = [];
+  let row = "", style = "", used = 0;
+  const next = () => { rows.push(row); row = style; used = 0; };
+  for (const part of text.split(SGR)) {
+    if (SGR.test(part)) {
+      style = /\[0?m$/.test(part) ? "" : style + part;
+      row += part;
+    } else for (const g of graphemes(part)) {
+      if (g === "\n" || g === "\r\n") { next(); continue; }
+      if (used + cells(g) > columns) next();
+      row += g;
+      used += cells(g);
+    }
+  }
+  rows.push(row);
+  return rows;
+}
+// The part of a row from cell `from` up to `to`, as { row, text }: the row with
+// that part highlighted, and the part as plain text.
+export function pick(row, from, to) {
+  let out = "", text = "", at = 0, on = false;
+  for (const part of row.split(SGR)) {
+    if (SGR.test(part)) { out += part + (on ? "\x1b[7m" : ""); continue; }
+    for (const g of graphemes(part)) {
+      const inside = at >= from && at < to;
+      if (inside !== on) { out += inside ? "\x1b[7m" : "\x1b[27m"; on = inside; }
+      if (inside) text += g;
+      out += g;
+      at += cells(g);
+    }
+  }
+  return { row: out + (on ? "\x1b[27m" : ""), text };
+}

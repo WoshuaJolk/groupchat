@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import { PassThrough } from "node:stream";
+import { test } from "node:test";
+import { createInput } from "../src/input.js";
+import { createView } from "../src/view.js";
+import { wrapRows } from "../src/width.js";
+
+test("rows cut from styled text keep their style", () => {
+  assert.deepEqual(wrapRows("\x1b[1mabcd\x1b[0mef\n\ngh", 3), ["\x1b[1mabc", "\x1b[1md\x1b[0mef", "", "gh"]);
+  assert.deepEqual(wrapRows("a日本", 3), ["a日", "本"]);
+});
+
+test("scrolled up, it stays put as messages come in, until sent back", () => {
+  const view = createView();
+  for (let i = 1; i <= 9; i++) view.add(`m${i}`, 20);
+  assert.deepEqual(view.show(20, 3), ["m7", "m8", "m9"]);
+  view.scroll(2);
+  assert.deepEqual(view.show(20, 3), ["m5", "m6", "m7"]);
+  view.add("new\nmessage", 20);
+  assert.deepEqual(view.show(20, 3), ["m5", "m6", "m7"]);
+  assert.equal(view.unseen, 1);
+  view.scroll(99);
+  assert.deepEqual(view.show(20, 3), ["m1", "m2", "m3"]);
+  view.latest();
+  assert.deepEqual(view.show(20, 3), ["m9", "new", "message"]);
+  assert.deepEqual([view.away, view.unseen], [false, 0]);
+});
+
+test("dragging selects text, in either direction", () => {
+  const view = createView();
+  view.add("\x1b[34mhello there\x1b[0m\ngeneral", 20);
+  view.show(20, 5);
+  view.select(1, 2);
+  assert.equal(view.selection, "");
+  view.extend(0, 6);
+  assert.equal(view.selection, "there\ngen");
+  assert.match(view.show(20, 5)[0], /hello \x1b\[7mthere/);
+});
+
+test("mouse events are told apart from typing, even when cut in two", async () => {
+  const stdin = Object.assign(new PassThrough(), { setRawMode() {} });
+  const got = [];
+  const input = createInput(stdin, { onKey: (str, k) => got.push(k.name), onMouse: (...e) => got.push(e.join()) });
+  input.start();
+  stdin.write("a\x1b[<64;5;7Mb\x1b[<0;1;2M\x1b[<32;3;2M\x1b[<0;3");
+  await new Promise((r) => setTimeout(r, 5));
+  stdin.write(";2m\x1b[A");
+  await new Promise((r) => setTimeout(r, 5));
+  stdin.write("\x1b");
+  await new Promise((r) => setTimeout(r, 700));
+  input.stop();
+  assert.deepEqual(got.filter((x) => x.includes(",")), ["up,6,4", "press,1,0", "drag,1,2", "release,1,2"]);
+  assert.deepEqual(got.filter((x) => !x.includes(",")), ["a", "b", "up", "escape"]);
+});

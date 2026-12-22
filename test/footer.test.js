@@ -1,24 +1,60 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { footer } from "../src/style.js";
+import { footer, header, typing, typingAt, TYPING_FRAMES, working } from "../src/style.js";
 import { widthOf } from "../src/width.js";
 
 const info = {
-  names: ["codex", "claude", "gemini"], agents: { codex: { text: "some-long-model-name high", quota: "82% left" }, gemini: { text: "x", quota: "5% left", low: true } },
-  messages: 12, seconds: 221, folder: "my-project", yolo: true,
+  names: ["codex", "claude", "gemini"], agents: { codex: { text: "some-long-model-name high", quota: "18%" }, gemini: { text: "x", quota: "95%", low: true } },
+  folder: "my-project", skipPermissions: true,
 };
 
 test("the footer shows everything when there is room", () => {
-  const line = footer(info, 100);
-  for (const part of ["some-long-model-name high 82% left", "5% left", "yolo", "my-project", "12 messages", "3:41"]) assert.ok(line.includes(part), part);
+  const line = footer(info, 130);
+  for (const part of ["some-long-model-name high 18%", "95%", "skip-permissions", "my-project"]) assert.ok(line.includes(part), part);
 });
 
-test("the footer always fits, and never drops the yolo warning", () => {
-  for (const extra of [{}, { selected: "claude", picking: true, hint: "←→ choose  enter open  esc back" }, { selected: "all", hint: "x" }]) {
-    for (let width = 12; width <= 120; width++) {
+test("the footer always fits, and never drops the skipped-permissions warning", () => {
+  for (const extra of [{}, { selected: "claude", picking: true, hint: "←→ choose  ↓ edit  ↑ back" }, { selected: "all", hint: "x" }]) {
+    for (let width = 24; width <= 120; width++) {
       const line = footer({ ...info, ...extra }, width);
       assert.ok(widthOf(line) <= width, `${width}: ${line}`);
-      assert.ok(line.includes("yolo"), `${width}: ${line}`);
+      assert.ok(line.includes("skip-permissions"), `${width}: ${line}`);
     }
   }
+});
+
+test("an available update shows on the bar", () => {
+  assert.match(footer({ ...info, notice: "/update available" }, 150), /\/update available.*my-project/);
+});
+
+test("the header says who is here and what to do next", () => {
+  const top = (status, more) => header({ names: info.names, status, cwd: "/a/b", version: "1.2.3", ...more });
+  const all = { codex: "on", claude: "on", gemini: "on" };
+  assert.match(top(all, { user: "Sam" }), /groupchat v1\.2\.3[^]*Codex, Claude, Gemini and Sam[^]*\/a\/b[^]*↓ for models/);
+  assert.match(top({ ...all, gemini: "signed out" }), /Codex, Claude and you[^]*connect Gemini/);
+  assert.match(top({}), /nobody here yet[^]*connect agents/);
+  for (const l of top(all, { cwd: `/${"deep/".repeat(60)}` }).split("\n")) assert.ok(widthOf(l) <= 100, l);
+});
+
+test("the typing dots hop in turn, within the header's bubble", () => {
+  const { names } = info;
+  const frames = Array.from({ length: TYPING_FRAMES }, (_, frame) => typing({ names, status: {}, frame }));
+  assert.deepEqual(frames.map((f) => f.split(" ").filter(Boolean).indexOf("⠛")), [0, 1, 2, -1, -1, -1, -1, -1]);
+  for (const some of [names, names.slice(1), names.slice(2)]) {
+    const line = header({ names: some, status: {}, cwd: "/", version: "1" }).split("\n")[typingAt.row - 1];
+    assert.equal(line.slice(typingAt.col - 1, typingAt.col + 6), typing({ names: some, status: {} }));
+  }
+});
+
+test("everyone at work gets dots, and only the latest action shows, on the right", () => {
+  assert.equal(working([], 0, 80), "");
+  const seats = [{ name: "claude", doing: { text: "$ npm test -- auth", at: 2 } }, { name: "gemini", doing: { text: "read a.js", at: 1 } }];
+  const dots = "❋ ⠶ ⠶ ⠛    ◆ ⠛ ⠶ ⠶";
+  assert.equal(working(seats, 2, 80, 9), dots + "❋ $ npm test -- auth".padStart(80 - dots.length));
+  seats[1].doing.at = 3;
+  assert.equal(working(seats, 2, 80, 9), dots + "◆ read a.js".padStart(80 - dots.length));
+  assert.equal(working(seats, 2, 80, 6000), dots);
+  seats[1].doing.text = "$ " + "long ".repeat(30);
+  for (let width = 20; width < 120; width++) assert.ok(widthOf(working(seats, 0, width, 9)) <= width);
+  assert.equal(working(seats, 2, 30, 9), dots);
 });
