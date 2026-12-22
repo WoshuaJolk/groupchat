@@ -15,6 +15,7 @@ const PATH = `${path.join(root, "test/stubs")}:${process.env.PATH}`;
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "groupchat-"));
 const env = (extra) => {
   const e = { ...process.env, PATH, GROUPCHAT_SETTINGS: "/nonexistent/settings.json", ...extra };
+  delete e.GROUPCHAT_CHILD;
   if (!extra.GROUPCHAT_ROOM) { delete e.GROUPCHAT_ROOM; delete e.GROUPCHAT_AGENT; }
   return e;
 };

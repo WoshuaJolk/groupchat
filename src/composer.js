@@ -155,6 +155,7 @@ const GIVE_BACK = `${LET_GO}\x1b[?1049l\x1b[?25h`;
 // Between one chat and the next the screen stays up, also over an update, so
 // that what is underneath does not flash by.
 let isUp = process.env.GROUPCHAT_SCREEN === "1";
+delete process.env.GROUPCHAT_SCREEN; // not for the agents to inherit
 const take = (stdout) => {
   stdout.write(isUp ? TAKE.replace("\x1b[?1049h", "") : TAKE);
   isUp = false;
