@@ -48,12 +48,20 @@ export function askClaude(subtypes, model) {
   });
 }
 
-export const askCodex = (method, params) => converse("codex", ["app-server"], [
-  { id: 0, method: "initialize", params: { clientInfo: { name: "groupchat", version: "0.1.0" } } },
-], (event, send) => {
-  if (event.id === 0) {
-    send({ method: "initialized" });
-    send({ id: 1, method, params });
-  }
-  return event.id === 1 ? event.result ?? null : undefined;
-});
+export function askCodexAll(calls) {
+  if (!calls.length) return Promise.resolve([]);
+  const answers = {};
+  return converse("codex", ["app-server"], [
+    { id: 0, method: "initialize", params: { clientInfo: { name: "groupchat", version: "0.1.0" } } },
+  ], (event, send) => {
+    if (event.id === 0) {
+      send({ method: "initialized" });
+      calls.forEach(([method, params], i) => send({ id: i + 1, method, params }));
+      return undefined;
+    }
+    if (event.id >= 1 && event.id <= calls.length) answers[event.id - 1] = event.result ?? null;
+    return Object.keys(answers).length === calls.length ? calls.map((_, i) => answers[i]) : undefined;
+  });
+}
+
+export const askCodex = (method, params) => askCodexAll([[method, params]]).then(([r]) => r);

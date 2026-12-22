@@ -83,6 +83,10 @@ const DEFAULTS = {
 };
 const DEFAULT_EFFORT = "high";
 
+export const parseClaudeCatalog = (initialize) => (initialize?.models ?? [])
+  .filter((m) => m.value !== "default")
+  .map((m) => ({ id: m.value, label: m.displayName, efforts: m.supportedEffortLevels ?? [] }));
+
 // Ask each CLI what it offers, as [{ id, label, efforts }]. Labels all read like
 // "Opus 5.6": the icon beside them already says whose model it is.
 const CATALOGS = {
@@ -96,9 +100,7 @@ const CATALOGS = {
     }));
   },
   async claude() {
-    const { initialize } = await askClaude([]);
-    return initialize.models.filter((m) => m.value !== "default")
-      .map((m) => ({ id: m.value, label: m.displayName, efforts: m.supportedEffortLevels ?? [] }));
+    return parseClaudeCatalog((await askClaude([])).initialize);
   },
   // agy lists every model once per effort: gemini-4-neon-low, gemini-4-neon-high...
   async gemini() {

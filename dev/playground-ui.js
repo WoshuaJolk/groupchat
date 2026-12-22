@@ -3,10 +3,10 @@
 import { createComposer } from "../src/composer.js";
 import { account, check, connect } from "../src/connect.js";
 import { createMenu, describeAgents } from "../src/menu.js";
-import { loadCatalogs, loadSettings, resolve, saveChoice, saveShared, userName } from "../src/settings.js";
+import { loadSettings, resolve, saveChoice, saveShared, userName } from "../src/settings.js";
 import * as style from "../src/style.js";
 import { version } from "../src/update.js";
-import { createMeters, summary } from "../src/usage.js";
+import { createMeters, loadAgent, summary } from "../src/usage.js";
 
 const AGENTS = ["codex", "claude", "gemini"];
 const SAMPLE = [
@@ -26,10 +26,10 @@ const meters = createMeters(AGENTS);
 const checkQuota = (who, options) =>
   meters.refresh(who, resolve(who, settings, catalogs).model, options).then(() => composer.refresh());
 const load = async (who) => {
-  if (status[who] === "on" || status[who] === "disconnected") accounts[who] = await account(who);
+  if (status[who] === "disconnected") { accounts[who] = await account(who); composer.refresh(); return; }
   if (status[who] !== "on") return;
-  await loadCatalogs([who], catalogs, () => composer.refresh());
-  await checkQuota(who);
+  accounts[who] = await loadAgent(who, { choices: settings, catalogs, meters, onUpdate: () => composer.refresh() });
+  composer.refresh();
 };
 const menu = createMenu({
   names: AGENTS, choices: settings, catalogs, meters, status, accounts,

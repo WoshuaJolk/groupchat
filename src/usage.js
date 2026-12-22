@@ -2,29 +2,36 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { askClaude, askCodex, run } from "./ask.js";
+import { askClaude, askCodex, askCodexAll, run } from "./ask.js";
+import { account } from "./connect.js";
+import { defaultModel, loadCatalogs, parseClaudeCatalog, resolve } from "./settings.js";
 
 const FRESH_MS = 60_000;
 
 const period = (minutes) => (minutes >= 1440 ? (minutes === 10080 ? "this week" : `in ${Math.round(minutes / 1440)} days`)
   : `in ${Math.round(minutes / 60)} hours`);
 
+const parseCodexQuota = (rateLimits) => [rateLimits?.primary, rateLimits?.secondary].filter(Boolean).map((w) => ({
+  used: w.usedPercent / 100, period: period(w.windowDurationMins), resets: w.resetsAt && new Date(w.resetsAt * 1000),
+}));
+
+const parseClaudeQuota = (answers, meter, model) => {
+  const window = answers.get_context_usage?.rawMaxTokens;
+  if (window) meter.windows[model] = window;
+  const limits = answers.get_usage?.rate_limits;
+  return [[limits?.five_hour, 300], [limits?.seven_day, 10080]].filter(([w]) => w).map(([w, minutes]) => ({
+    used: w.utilization / 100, period: period(minutes), resets: w.resets_at && new Date(w.resets_at),
+  }));
+};
+
 // Each returns [{ used (0 to 1), period, resets }], empty if there is no limit.
 const QUOTAS = {
   async codex() {
     const { rateLimits } = await askCodex("account/rateLimits/read") ?? {};
-    return [rateLimits?.primary, rateLimits?.secondary].filter(Boolean).map((w) => ({
-      used: w.usedPercent / 100, period: period(w.windowDurationMins), resets: w.resetsAt && new Date(w.resetsAt * 1000),
-    }));
+    return parseCodexQuota(rateLimits);
   },
   async claude(meter, model) {
-    const answers = await askClaude(["get_usage", "get_context_usage"], model);
-    const window = answers.get_context_usage?.rawMaxTokens;
-    if (window) meter.windows[model] = window;
-    const limits = answers.get_usage?.rate_limits;
-    return [[limits?.five_hour, 300], [limits?.seven_day, 10080]].filter(([w]) => w).map(([w, minutes]) => ({
-      used: w.utilization / 100, period: period(minutes), resets: w.resets_at && new Date(w.resets_at),
-    }));
+    return parseClaudeQuota(await askClaude(["get_usage", "get_context_usage"], model), meter, model);
   },
   async gemini() {
     const { command } = JSON.parse(await run("agy", ["usage", "--json"]));
@@ -35,6 +42,53 @@ const QUOTAS = {
     }));
   },
 };
+
+// Load one agent's account, model catalog, and quota with as few CLI starts as possible.
+// Returns the account email (or null); never rejects if a lookup fails.
+export async function loadAgent(name, { choices, catalogs, meters, onUpdate = () => {} }) {
+  const meter = meters.of(name);
+  if (name === "claude") {
+    const want = choices.models.claude ?? defaultModel("claude");
+    const [email] = await Promise.all([
+      account("claude"),
+      askClaude(["get_usage", "get_context_usage"], want).then((answers) => {
+        const list = parseClaudeCatalog(answers.initialize);
+        catalogs.claude = list.length ? list : "failed";
+        meter.checkedAt = Date.now();
+        meter.quota = parseClaudeQuota(answers, meter, want);
+        onUpdate();
+      }, async () => {
+        meter.checkedAt = Date.now();
+        if (choices.models.claude) await loadCatalogs(["claude"], catalogs, onUpdate);
+        else { catalogs.claude = "failed"; onUpdate(); }
+      }),
+    ]);
+    const actual = resolve("claude", choices, catalogs).model;
+    if (actual !== want && Array.isArray(catalogs.claude)) {
+      await meters.refresh("claude", actual, { force: true });
+      onUpdate();
+    }
+    return email;
+  }
+  if (name === "codex") {
+    const [email] = await Promise.all([
+      askCodexAll([["account/read", {}], ["account/rateLimits/read"]]).then(([acc, limits]) => {
+        meter.checkedAt = Date.now();
+        if (limits?.rateLimits) meter.quota = parseCodexQuota(limits.rateLimits);
+        onUpdate();
+        return acc?.account?.email ?? null;
+      }, () => { meter.checkedAt = Date.now(); onUpdate(); return null; }),
+      loadCatalogs(["codex"], catalogs, onUpdate),
+    ]);
+    return email;
+  }
+  const [email] = await Promise.all([
+    account(name),
+    loadCatalogs([name], catalogs, onUpdate),
+    meters.refresh(name, choices.models[name] ?? defaultModel(name), { force: true }).then(onUpdate),
+  ]);
+  return email;
+}
 
 export function createMeters(names) {
   const meters = Object.fromEntries(names.map((n) => [n, { quota: [], context: null, windows: {}, checkedAt: 0 }]));
