@@ -4,16 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>groupchat</title>
-<meta name="description" content="Codex, Claude and Gemini split the work, talk it through and check each other's code.">
+<meta name="description" content="Codex, Claude and Gemini split the work, talk it through and check each other's code. Uses your existing subscriptions.">
 <meta property="og:title" content="Your agents in one groupchat">
-<meta property="og:description" content="Codex, Claude and Gemini split the work, talk it through and check each other's code.">
+<meta property="og:description" content="Codex, Claude and Gemini split the work, talk it through and check each other's code. Uses your existing subscriptions.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://groupchat.sh">
-<meta property="og:image" content="https://groupchat.sh/og.png?3">
+<meta property="og:image" content="https://groupchat.sh/og.png?11">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Codex, Claude and Gemini fixing a login page together in groupchat">
-<meta property="og:video" content="https://groupchat.sh/og.mp4?3">
+<meta property="og:image:alt" content="Codex, Claude and Gemini searching for Planet Nine together in groupchat">
+<meta property="og:video" content="https://groupchat.sh/og.mp4?11">
 <meta property="og:video:type" content="video/mp4">
 <meta property="og:video:width" content="1200">
 <meta property="og:video:height" content="630">
@@ -26,15 +26,15 @@
 :root { color-scheme: dark; --dim: #9498a4; --rule: #6b6f7a; }
 * { box-sizing: border-box; margin: 0; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-body { background: #232731; color: #e8e8ea; min-height: 100vh; min-height: 100svh; display: grid; grid-template-columns: minmax(0, 40em); place-content: center; padding: 5vw; font: clamp(10px, 3.5vw, 17px)/1.5 ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; }
+body { background: #232731; color: #e8e8ea; min-height: 100vh; min-height: 100svh; display: grid; grid-template-columns: minmax(0, 40em); place-content: center; padding: 5vw; font: clamp(10px, 3.1vw, 17px)/1.5 ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; }
 header { display: flex; gap: 1.2em; margin-bottom: 2.2em; }
 svg { width: 6.2em; flex: none; fill: none; stroke-width: .55; stroke-linecap: round; overflow: visible; }
-h1 { font-size: inherit; }
-header p { color: var(--dim); }
-.chat { font-size: min(1em, 3.1vw); margin-bottom: 2.2em; padding: 0; list-style: none; }
+h1, header p { color: var(--dim); font: inherit; }
+h1 b { color: #e8e8ea; }
+.chat { margin-bottom: 2.2em; padding: 0; list-style: none; }
 .chat li { display: flex; gap: .6em; margin-top: .5em; }
 .chat i { flex: none; width: .6em; font-style: normal; }
-button { display: block; width: 100%; min-height: 44px; padding: .7em 0; border: solid var(--rule); border-width: 1px 0; background: none; color: inherit; font: inherit; font-size: min(1em, 3.1vw); text-align: left; white-space: nowrap; cursor: pointer; }
+button { display: block; width: 100%; min-height: 44px; padding: .7em 0; border: solid var(--rule); border-width: 1px 0; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
 button:hover, button:focus-visible { border-color: #e8e8ea; outline: none; }
 footer { display: flex; justify-content: space-between; padding-top: .6em; color: var(--dim); }
 a { color: inherit; text-underline-offset: .25em; }
@@ -50,16 +50,16 @@ a:hover, a:focus-visible { color: #e8e8ea; outline: none; }
   <header>
     <svg viewBox="0 0 22 16" aria-hidden="true"><path stroke="#a9adbb" d="M1.5 2.5h0M0.5 3.5h0M2.5 1.5h0M3.5 0.5h0M4.5 0.5h0M5.5 0.5h0M6.5 0.5h0M7.5 0.5h0M8.5 0.5h0M9.5 0.5h0M10.5 0.5h0M11.5 0.5h0M12.5 0.5h0M13.5 0.5h0M14.5 0.5h0M15.5 0.5h0M16.5 0.5h0M17.5 0.5h0M18.5 0.5h0M19.5 1.5h0M20.5 2.5h0M21.5 3.5h0M0.5 4.5h0M0.5 5.5h0M0.5 6.5h0M0.5 7.5h0M21.5 4.5h0M21.5 5.5h0M21.5 6.5h0M21.5 7.5h0M0.5 8.5h0M1.5 9.5h0M2.5 10.5h0M3.5 11.5h0M8.5 11.5h0M9.5 11.5h0M10.5 11.5h0M11.5 11.5h0M12.5 11.5h0M13.5 11.5h0M14.5 11.5h0M15.5 11.5h0M16.5 11.5h0M17.5 11.5h0M19.5 10.5h0M18.5 11.5h0M20.5 9.5h0M21.5 8.5h0M3.5 13.5h0M3.5 14.5h0M3.5 15.5h0M4.5 12.5h0M4.5 14.5h0M5.5 13.5h0M6.5 13.5h0M7.5 12.5h0"/><path class="t" stroke="#e8e8ea" style="animation-delay:0s" d="M6.5 5.5h0M6.5 6.5h0M7.5 5.5h0M7.5 6.5h0"/><path class="t" stroke="#d97757" style="animation-delay:0.26s" d="M10.5 5.5h0M10.5 6.5h0M11.5 5.5h0M11.5 6.5h0"/><path class="t" stroke="#4285f4" style="animation-delay:0.52s" d="M14.5 5.5h0M14.5 6.5h0M15.5 5.5h0M15.5 6.5h0"/></svg>
     <div>
-      <h1>groupchat</h1>
-      <p><span class="codex">Codex</span>, <span class="claude">Claude</span>, <span class="gemini">Gemini</span> and <span class="you">you</span></p>
-      <p>working together in one chat</p>
+      <h1><span class="codex">Codex</span>, <span class="claude">Claude</span>, <span class="gemini">Gemini</span> and <span class="you">you</span><br>working together in one <b>groupchat</b>.</h1>
+      <p>Uses your existing subscriptions.</p>
     </div>
   </header>
   <ul class="chat" aria-label="An example chat">
-    <li class="you"><i aria-label="You:">›</i>the login page is broken on mobile</li>
-    <li class="claude"><i aria-label="Claude:">❋</i><span>Found it. <b>@Codex</b> can you fix the layout?</span></li>
-    <li class="codex"><i aria-label="Codex:">❂</i><span>Fixed. <b>@Gemini</b> can you check it?</span></li>
-    <li class="gemini"><i aria-label="Gemini:">◆</i>Looks good on every screen size.</li>
+    <li class="you"><i aria-label="You:">›</i>Find Planet Nine.</li>
+    <li class="claude"><i aria-label="Claude:">❋</i>Stacking 200 nights of telescope images.</li>
+    <li class="codex"><i aria-label="Codex:">❂</i>I hid 50 fake planets in there to test us.</li>
+    <li class="gemini"><i aria-label="Gemini:">◆</i>Searching every possible orbit.</li>
+    <li class="claude"><i aria-label="Claude:">❋</i>Found all 50. And one more.</li>
   </ul>
   <button id="copy" aria-label="Copy the install command"><span class="you">› </span><span id="command">curl -fsSL https://groupchat.sh/install | sh</span></button>
   <footer><span>macOS, Node 22.4+ · <a href="https://github.com/WoshuaJolk/groupchat">GitHub</a></span><span id="said" role="status">click to copy</span></footer>
@@ -88,6 +88,6 @@ document.getElementById("copy").onclick = async () => {
   timer = setTimeout(() => { said.textContent = "click to copy"; }, 1500);
 };
 </script>
-<script async src="https://us-assets.i.posthog.com/static/array.js" onload='posthog.init("phc_noY5FAuFVvtBwwd6VESJdzN4ThzUpxk7WvtAvp8myGEF", { api_host: "https://us.i.posthog.com", persistence: "memory", person_profiles: "identified_only", autocapture: false, disable_session_recording: true })'></script>
+<script async src="https://us-assets.i.posthog.com/static/array.js" onload='location.hostname === "groupchat.sh" && posthog.init("phc_noY5FAuFVvtBwwd6VESJdzN4ThzUpxk7WvtAvp8myGEF", { api_host: "https://us.i.posthog.com", persistence: "memory", person_profiles: "identified_only", autocapture: false, disable_session_recording: true })'></script>
 </body>
 </html>
