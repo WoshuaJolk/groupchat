@@ -4,6 +4,7 @@
   "description": "Put Codex, Claude and Gemini on the same problem and let them talk it out in the terminal.",
   "license": "MIT",
   "homepage": "https://groupchat.sh",
+  "repository": "github:WoshuaJolk/groupchat",
   "type": "module",
   "bin": {
     "groupchat": "bin/groupchat"
