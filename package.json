@@ -11,7 +11,7 @@
   "files": [
     "bin",
     "src",
-    "dev/*.js"
+    "dev/playground-ui.js"
   ],
   "engines": {
     "node": ">=22.4"

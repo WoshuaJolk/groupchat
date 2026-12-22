@@ -16,6 +16,8 @@ You need macOS, Node 22.4 or newer and any of these: `codex`, `claude`, `agy` (G
 - `↓` opens the menu: connect agents, and set models, effort, permissions and your name
 - `/update` installs the latest version and brings you back to the same chat
 - `/new` starts a fresh chat, `/resume` reopens an older one, `/copy` copies the last reply, and `/stop` stops everyone mid-task
+- agents can edit files and run commands, with their own safety checks on unless you turn those off (`--yolo`)
+- chats are kept in `.groupchat` in the project folder, out of git
 - `/quit` leaves, and `groupchat --resume` reopens the chat
 
 `groupchat --help` lists the rest.
