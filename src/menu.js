@@ -3,18 +3,19 @@
 // arrows act on is marked ‹ like this ›.
 import { installCommand } from "./connect.js";
 import { COMPACT_STEPS, defaultModel, nameTaken, resolve, step } from "./settings.js";
+import { title } from "./room.js";
 import { bold, clean, dim } from "./style.js";
 import { chromeListens } from "./browser.js";
 import { describeContext, describeQuota } from "./usage.js";
 import { clip, graphemes } from "./width.js";
 
 const SHARED = "all";
-const NAME_ROW = 4; // under "all"; typed rather than chosen
+const NAME_ROW = 5; // under "all"; typed rather than chosen
 const MAX_NAME = 24;
 const DISCONNECT_ROW = 3; // under each agent
 const HEIGHT = 5; // always the same, so the composer stays put
 
-// `choices` is { models, efforts, skipPermissions, browser, compactAt, name }; models and efforts are keyed
+// `choices` is { models, efforts, skipPermissions, browser, compactAt, lead, name }; models and efforts are keyed
 // by agent and hold only what differs from the defaults. `catalogs` fills in as
 // each CLI lists its models. `onChange(field, value, agent?)` saves a change.
 // `status` says who is "on"; the rest can only be connected.
@@ -43,9 +44,9 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
   const change = (by) => {
     const name = items[item];
     if (name !== SHARED) return row < DISCONNECT_ROW && changeAgent(name, row === 1 ? "models" : "efforts", by);
-    const field = ["compactAt", "skipPermissions", "browser"][row - 1];
+    const field = ["compactAt", "skipPermissions", "browser", "lead"][row - 1];
     choices[field] = field === "skipPermissions" ? !choices.skipPermissions
-      : field === "browser" ? (choices.browser === "yours" ? "separate" : "yours") : step(COMPACT_STEPS, choices.compactAt, by);
+      : field === "browser" ? (choices.browser === "yours" ? "separate" : "yours") : field === "lead" ? step(["auto", ...names], choices.lead, by) : step(COMPACT_STEPS, choices.compactAt, by);
     onChange(field, choices[field]);
   };
 
@@ -112,10 +113,12 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
     const name = items[item];
     const r = atRow();
     if (name === SHARED) {
+      const leader = choices.lead && choices.lead !== "auto" ? choices.lead : null;
       return [
         line("auto-compact", `at ${choices.compactAt}% full`, r === 1, "", 30),
         line("dangerously-skip-permissions", choices.skipPermissions ? "on" : "off", r === 2, "", 30),
         line("browser", choices.browser === "yours" ? "yours" : "separate", r === 3, browserNote(choices.browser), 30),
+        line("lead", leader ? title(leader) : "auto", r === 4, leader && status[leader] !== "on" ? "  away, so someone else leads" : "", 30),
         line("your name", choices.name || "user", naming(), nameTaken(choices) ? "  taken, so they will see \"user\"" : naming() ? "  Type it." : "", 30),
       ];
     }

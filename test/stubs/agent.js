@@ -113,7 +113,13 @@ else if (mode === "job") {
   t("say", `${me} did a step, @${{ codex: "claude", claude: "gemini", gemini: "codex" }[me]} next`);
 } else if (mode === "wake") {
   // claude leads and asks, codex replies, and claude is woken but stays silent
-  if (!resumed) t("say", me === "claude" ? "question" : "reply");
+  if (!resumed) t("say", me === "claude" ? "@codex question" : "reply");
+} else if (mode === "delegate") {
+  // whoever leads calls on one other, who answers without naming anyone
+  const helper = me === "codex" ? "claude" : "codex";
+  if (prompt.includes("checked by")) t("say", `thanks from ${me}`);
+  else if (prompt.includes("please check")) t("say", `checked by ${me}`);
+  else t("say", `@${helper} please check`);
 } else if (!resumed || prompt.includes("[user]") || mode === "forgetful") t("say", `answer from ${me}`);
 
 if (mode === "background" && /\[user\] (@\w+ )?(go|solve)/.test(prompt)) {

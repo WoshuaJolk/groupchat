@@ -23,7 +23,7 @@ const env = (extra) => {
 };
 const session = (cwd, mode, ...args) => sessionWith({}, cwd, mode, ...args);
 const sessionWith = (extra, cwd, mode, ...args) =>
-  spawnSync(BIN, ["solve it", ...args], { cwd, env: env({ STUB_MODE: mode, ...extra }), encoding: "utf8", input: "", timeout: 60_000 });
+  spawnSync(BIN, ["@all solve it", ...args], { cwd, env: env({ STUB_MODE: mode, ...extra }), encoding: "utf8", input: "", timeout: 60_000 });
 const as = (room, who, args, input = "") =>
   spawnSync(BIN, args, { env: env({ GROUPCHAT_ROOM: room.dir, GROUPCHAT_AGENT: who }), encoding: "utf8", input });
 const newRoom = () => Room.create(tmp(), { problem: "p", agents: ["codex", "claude"] });
@@ -89,12 +89,42 @@ test("three agents answer once each, and it ends when they go quiet", () => {
   assert.deepEqual(Room.latest(cwd).messages().map((m) => m.from).sort(), ["claude", "codex", "gemini"]);
 });
 
+test("only the lead wakes for a message, unless it calls on someone", () => {
+  const cwd = tmp();
+  const ask = (mode) => spawnSync(BIN, ["solve it"], { cwd, env: env({ STUB_MODE: mode }), encoding: "utf8", input: "" });
+  assert.equal(ask("ok").status, 0);
+  assert.equal(Room.latest(cwd).messages().length, 1);
+  assert.equal(ask("delegate").status, 0);
+  const room = Room.latest(cwd);
+  const [lead, helper] = room.messages().map((m) => m.from);
+  assert.deepEqual(room.messages().map((m) => m.text), [`@${helper} please check`, `checked by ${helper}`, `thanks from ${lead}`]);
+  assert.equal(room.messages()[2].from, lead);
+  assert.equal(fs.readdirSync(room.dir).filter((f) => f.startsWith("turns-")).length, 2);
+});
+
+test("the chosen lead takes messages that name nobody, unless it is away", () => {
+  const first = (lead, question, extra = {}) => {
+    const cwd = tmp();
+    const file = path.join(cwd, "settings.json");
+    fs.writeFileSync(file, JSON.stringify({ lead }));
+    const r = spawnSync(BIN, [question], { cwd, env: env({ STUB_MODE: "ok", GROUPCHAT_SETTINGS: file, ...extra }), encoding: "utf8", input: "" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    return Room.latest(cwd).messages().map((m) => m.from);
+  };
+  for (const lead of ["codex", "claude", "gemini"]) assert.deepEqual(first(lead, "solve it"), [lead]);
+  assert.deepEqual(first("claude", "@gemini solve it"), ["gemini"]);
+  const signedOut = tmp();
+  fs.writeFileSync(path.join(signedOut, "claude"), "");
+  const [instead, ...more] = first("claude", "solve it", { STUB_SIGNED_OUT: signedOut });
+  assert.ok(["codex", "gemini"].includes(instead) && !more.length);
+});
+
 test("an idle agent is woken by a message, and may leave the reply unanswered", () => {
   const cwd = tmp();
-  const r = session(cwd, "wake", "-a", "codex,claude", "@claude");
+  const r = spawnSync(BIN, ["@claude solve it", "-a", "codex,claude"], { cwd, env: env({ STUB_MODE: "wake" }), encoding: "utf8", input: "" });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const room = Room.latest(cwd);
-  assert.deepEqual(room.messages().map((m) => m.text), ["question", "reply"]);
+  assert.deepEqual(room.messages().map((m) => m.text), ["@codex question", "reply"]);
   assert.match(fs.readFileSync(path.join(room.dir, "turns-claude"), "utf8"), /^fresh\nresumed\n$/);
 });
 
@@ -107,7 +137,7 @@ test("a crashing agent leaves and the rest finish", () => {
 
 test("after the lead runs out of quota, someone else leads the next message", { timeout: 12_000 }, async (t) => {
   const cwd = tmp();
-  const child = spawn(process.execPath, ["--import", path.join(root, "test/stubs/terminal.js"), BIN, "-a", "codex,claude", "@codex first question"], {
+  const child = spawn(process.execPath, ["--import", path.join(root, "test/stubs/terminal.js"), BIN, "-a", "codex,claude", "@codex @claude first question"], {
     cwd, env: env({ STUB_MODE: "quota", CODEX_HOME: cwd }), stdio: ["pipe", "ignore", "inherit"],
   });
   const exit = once(child, "exit");
@@ -131,10 +161,10 @@ test("after the lead runs out of quota, someone else leads the next message", { 
   assert.deepEqual(await exit, [0, null]);
 });
 
-test("agents who forget to post are reminded once", () => {
+test("a lead who forgets to post is reminded once", () => {
   const cwd = tmp();
   assert.equal(session(cwd, "forgetful").status, 0);
-  assert.equal(Room.latest(cwd).messages().length, 3);
+  assert.equal(Room.latest(cwd).messages().length, 1);
   const r = session(tmp(), "silent");
   assert.equal(r.status, 1);
   assert.match(r.stdout, /nobody answered/);
@@ -201,7 +231,7 @@ test("submitting and finishing turns wake the chat before the file poll", { time
     globalThis.setTimeout = (fn, ms, ...args) => timeout(fn, ms === 250 ? 10_000 : ms, ...args);
   `);
   const child = spawn(process.execPath, ["--import", path.join(root, "test/stubs/terminal.js"), "--import", slowPoll, BIN,
-    "--agents", "codex,claude", "@codex first question"], {
+    "--agents", "codex,claude", "@codex @claude first question"], {
     cwd, env: env({ STUB_MODE: "ok", CODEX_HOME: cwd }), stdio: ["pipe", "ignore", "inherit"],
   });
   const exit = once(child, "exit");
@@ -216,7 +246,7 @@ test("submitting and finishing turns wake the chat before the file poll", { time
   };
 
   await waitForClaude(1);
-  child.stdin.write("second question\r");
+  child.stdin.write("@all second question\r");
   await waitForClaude(2);
   child.stdin.write("/quit\r");
   assert.deepEqual(await exit, [0, null]);
@@ -441,8 +471,7 @@ test("the first prompt goes to one ready agent while another lookup waits", { ti
     fs.writeFileSync(catalog, "");
     assert.deepEqual(await exit, [0, null]);
     const messages = Room.latest(cwd).messages().map((message) => message.from);
-    assert.equal(messages[0], lead[0]);
-    assert.deepEqual(messages.sort(), names.sort());
+    assert.deepEqual(messages, lead);
   }
 });
 

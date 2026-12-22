@@ -95,11 +95,24 @@ test("auto-compact and skipping permissions are shared by every agent", () => {
   assert.match(menu.lines()[1], /dangerously-skip-permissions.*‹ on ›/);
 });
 
+test("who leads can be chosen, or left to groupchat", () => {
+  const { menu, choices, saved, status } = setup();
+  press(menu, "left", "down", "down", "down", "down");
+  assert.match(menu.lines()[3], /lead.*‹ auto ›/);
+  press(menu, "right", "right");
+  assert.deepEqual([choices.lead, saved.at(-1)], ["claude", ["lead", "claude"]]);
+  assert.match(menu.lines()[3], /‹ Claude ›$/);
+  status.claude = "signed out";
+  assert.match(menu.lines()[3], /someone else leads/);
+  press(menu, "right", "right");
+  assert.equal(choices.lead, "auto");
+});
+
 test("a name is typed in place, and an agent's own name is refused", () => {
   const { menu, choices, saved } = setup();
   const type = (text) => [...text].forEach((c) => assert.equal(menu.key({ name: c === " " ? "space" : c.toLowerCase(), sequence: c }), true));
-  press(menu, "left", "down", "down", "down", "down", "down");
-  assert.match(menu.lines()[3], /‹ user ›/);
+  press(menu, "left", "down", "down", "down", "down", "down", "down");
+  assert.match(menu.lines()[4], /‹ user ›/);
   type("Sam [Q]x");
   press(menu, "backspace", "left");
   assert.equal(choices.name, "Sam Q");
@@ -109,7 +122,7 @@ test("a name is typed in place, and an agent's own name is refused", () => {
   menu.key({ name: "u", ctrl: true });
   assert.equal(userName(choices), undefined);
   type("claude");
-  assert.match(menu.lines()[3], /taken/);
+  assert.match(menu.lines()[4], /taken/);
   assert.equal(userName(choices), undefined);
   menu.key({ name: "u", ctrl: true });
   menu.key({ name: "paste-start" });

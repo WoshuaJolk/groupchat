@@ -60,16 +60,16 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     });
   };
   let failed = false;
-  // The lead hears the user first; the rest once it has replied, so that they
-  // do not all answer at once. It is whoever is @named, or the lead so far, or
-  // the one with the most quota left.
+  // The lead hears everything and decides whether to call on the others, who
+  // sleep until someone @names them. It is whoever the user @names, or the one
+  // chosen in the settings, or the lead so far, or who has the most quota left.
   let lead = null;
   let asked = { at: 0, text: "", someone: false }; // the user's last message
   const chooseLead = (text, at = Date.now()) => {
     const here = seats.filter(canLead);
     const named = here.map((s) => [text.search(mention(s.name)), s]).filter(([at]) => at >= 0).sort((a, b) => a[0] - b[0]);
     asked = { at, text, someone: named.length > 0 };
-    lead = named[0]?.[1] ?? (here.includes(lead) ? lead : freshest(here.filter(available)));
+    lead = named[0]?.[1] ?? here.find((s) => s.name === choices.lead) ?? (here.includes(lead) ? lead : freshest(here.filter(available)));
   };
   const freshest = (some) => {
     const used = (s) => highest(meters.of(s.name)) ?? 1;
@@ -83,10 +83,12 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     lead = freshest(seats.filter((s) => available(s) && isFree(s))) ?? lead;
   };
   const hasMail = (seat) => room.unread(seat.name).some((m) => m.kind === "say" || m.kind === "job");
-  // Something for this one in particular: from the user, or with its @name in it.
-  // The rest can wait until nobody is busy, which saves a lot of empty turns.
+  // Something for this one in particular: its @name, or the user talking to the
+  // lead. What the others post can wait until nobody is busy, which saves the
+  // lead a lot of empty turns.
   const isWanted = (seat) => room.unread(seat.name).some((m) => m.kind === "job"
-    || (m.kind === "say" && (m.from === USER || callsOn(seat.name, m.text))));
+    || (m.kind === "say" && ((seat === lead && m.from === USER) || callsOn(seat.name, m.text))));
+  const hasNews = (seat) => isWanted(seat) || (seat === lead && hasMail(seat));
   // Everyone the user calls on by name can start at once.
   const isCalled = (seat) => room.unread(seat.name).some((m) => m.from === USER && callsOn(seat.name, m.text));
   const leadIsOnIt = () => !answered() && lead && canLead(lead) && (!lead.ready || !isFree(lead) || lead.next || hasMail(lead));
@@ -592,7 +594,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     for (const seat of seats) {
       if (!isFree(seat) || !available(seat) || (seat !== lead && leadIsOnIt() && !isCalled(seat))) continue;
       if (cut.delete(seat.name)) seat.next = seat.session ? "You were interrupted by an update. Carry on." : opening(seat);
-      const wanted = seat.next || isWanted(seat) || (quiet && hasMail(seat));
+      const wanted = seat.next || isWanted(seat) || (quiet && hasNews(seat));
       if (!wanted) continue;
       if (!interactive && seat.turns >= maxTurns) {
         leave(seat, `used all ${maxTurns} turns`);
@@ -611,13 +613,13 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     if (!seats.every(isFree)) continue;
     if (!answered() && lead && canLead(lead) && !lead.ready) continue;
     const active = seats.filter(available);
-    if (active.some((s) => s.next || hasMail(s))) continue;
+    if (active.some((s) => s.next || hasNews(s))) continue;
     // The lead had nothing to say, so ask the ones who have not heard yet.
     const unasked = answered() ? [] : active.filter((s) => !s.session && !s.turns);
     if (unasked.length) { unasked.forEach(start); continue; }
     if (!answered() && !reminded && active.length) {
       reminded = true;
-      for (const seat of active) seat.next = UNHEARD;
+      for (const seat of active.includes(lead) ? [lead] : active) seat.next = UNHEARD;
       continue;
     }
     if (!interactive && loaded && !seats.some((s) => s.child) && !jobs(room).length) break; // otherwise the human may follow up

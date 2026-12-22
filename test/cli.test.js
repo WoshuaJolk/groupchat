@@ -66,11 +66,23 @@ test("checks turned back on in the menu stay on after an update, despite --yolo"
   assert.deepEqual(await chat.exit, [0, null]);
 });
 
+test("a lead chosen in the menu takes the next message, and is saved", { timeout: 30_000 }, async (t) => {
+  const cwd = tmp();
+  const chat = open(t, cwd, "@codex one");
+  await chat.until(() => said(Room.latest(cwd), "codex") === 1);
+  await chat.press("down", "left", "down", "down", "down", "down", "right", "right", "right");
+  await chat.until(() => JSON.parse(fs.readFileSync(path.join(cwd, "settings.json"), "utf8")).lead === "gemini");
+  await chat.press("up", "up", "up", "up", "up", "two", "enter");
+  await chat.until(() => said(Room.latest(cwd), "gemini") === 1);
+  await delay(1000);
+  assert.deepEqual(["codex", "claude"].map((n) => said(Room.latest(cwd), n)), [1, 0]);
+});
+
 test("a chat reopened with /resume keeps the agents it had", { timeout: 30_000 }, async (t) => {
   const cwd = tmp();
   const older = Room.create(cwd, { problem: "one", agents: ["claude"] });
   older.post("claude", "hello");
-  const chat = open(t, cwd, "two");
+  const chat = open(t, cwd, "@all two");
   await chat.until(() => said(Room.all(cwd).find((r) => r.dir !== older.dir), "gemini") === 1);
   await chat.press("/resume", "enter");
   await delay(300);

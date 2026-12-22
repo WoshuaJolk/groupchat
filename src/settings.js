@@ -2,7 +2,7 @@
 // (absent means the defaults below), plus some shared by all of them: whether to
 // skip permission checks, how full a context window gets before it is compacted,
 // in percent, whether agents use a "separate" browser or the user's own
-// ("yours"), what the agents call the user ("" for just "user"), and which
+// ("yours"), who takes the lead (an agent, or "auto"), what the agents call the user ("" for just "user"), and which
 // agents were disconnected ("off").
 import fs from "node:fs";
 import os from "node:os";
@@ -11,6 +11,7 @@ import { askClaude, run } from "./ask.js";
 
 export const COMPACT_STEPS = [50, 60, 70, 80, 90];
 const DEFAULT_COMPACT = 80;
+const LEADS = ["codex", "claude", "gemini"];
 
 export const settingsFile = () => process.env.GROUPCHAT_SETTINGS
   ?? path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "groupchat", "settings.json");
@@ -25,7 +26,7 @@ export function loadSettings() {
   // Only an explicit true turns the safety checks off.
   const compactAt = saved.compactAt >= 10 && saved.compactAt <= 95 ? saved.compactAt : DEFAULT_COMPACT;
   const name = typeof saved.name === "string" ? saved.name.trim() : "";
-  return { skipPermissions: saved.skipPermissions === true, browser: saved.browser === "yours" ? "yours" : "separate", compactAt, name, off: Array.isArray(saved.off) ? saved.off : [], models: { ...saved.models }, efforts: { ...saved.efforts } };
+  return { skipPermissions: saved.skipPermissions === true, browser: saved.browser === "yours" ? "yours" : "separate", compactAt, lead: LEADS.includes(saved.lead) ? saved.lead : "auto", name, off: Array.isArray(saved.off) ? saved.off : [], models: { ...saved.models }, efforts: { ...saved.efforts } };
 }
 
 export function saveSettings(settings) {
