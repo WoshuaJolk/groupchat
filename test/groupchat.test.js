@@ -110,11 +110,18 @@ test("saved permissions and models reach every agent", () => {
 });
 
 test("--no-dangerously-skip-permissions beats saved settings, and checks are on by default", () => {
-  for (const [settings, ...flags] of [[{ skipPermissions: true }, "--no-dangerously-skip-permissions"], [{}], [{ skipPermissions: "false" }]]) {
+  for (const [settings, ...flags] of [[{ skipPermissions: true }, "--no-dangerously-skip-permissions"], [{ skipPermissions: true }, "--no-yolo"], [{}], [{ skipPermissions: "false" }]]) {
     const cwd = tmp();
     assert.equal(sessionWith(settingsWith(settings), cwd, "ok", ...flags).status, 0);
     for (const [who, flag] of Object.entries(SKIP_FLAGS)) assert.ok(!argsOf(cwd, who).includes(flag), who);
   }
+});
+
+test("--yolo skips every agent's checks, and --version shows the version", () => {
+  const cwd = tmp();
+  assert.equal(session(cwd, "ok", "--yolo").status, 0);
+  for (const [who, flag] of Object.entries(SKIP_FLAGS)) assert.ok(argsOf(cwd, who).includes(flag), who);
+  assert.match(spawnSync(BIN, ["--version"], { env: env({}), encoding: "utf8" }).stdout, /^\d+\.\d+\.\d+\n$/);
 });
 
 test("codex writes only in the project, with internet access, unless checks are off", () => {

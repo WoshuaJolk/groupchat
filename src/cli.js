@@ -8,7 +8,7 @@ import { format, USER, Room } from "./room.js";
 import { run } from "./run.js";
 import { loadSettings } from "./settings.js";
 import { detectBackground, message } from "./style.js";
-import { install, restart } from "./update.js";
+import { install, restart, version } from "./update.js";
 
 const HELP = `Put Codex, Claude and Gemini on the same problem.
 
@@ -17,6 +17,7 @@ const HELP = `Put Codex, Claude and Gemini on the same problem.
   groupchat --resume                       reopen the latest conversation here
   groupchat log                            show the latest conversation here
   groupchat settings                       choose models, effort, permissions and your name
+  groupchat update                         get the latest version
 
 While it is open: ↓ for the menu, / for commands
 
@@ -29,10 +30,11 @@ Options
   -v, --verbose        show every command and file in the chat
       --max-turns N    pause once an agent has had N turns without a word from you (default: 40)
       --minutes N      without a terminal, give up after N minutes (default: 30)
-      --dangerously-skip-permissions
+      --yolo, --dangerously-skip-permissions
                        no sandbox and no permission checks, for every agent
-      --no-dangerously-skip-permissions
+      --no-yolo, --no-dangerously-skip-permissions
                        keep the checks on, whatever your settings say
+      --version        show the version
 
 Used by the agents, inside a session
   groupchat say [TEXT]                post a message (text or stdin)
@@ -51,6 +53,7 @@ export async function main(argv) {
   }
   if (first === "log" && !rest.length) return showLog();
   if (first === "settings" && !rest.length) return void await import("../dev/playground.js");
+  if (first === "update" && !rest.length) return void console.log(await install());
   if (Object.hasOwn(ROOM_COMMANDS, first) && rest.length === 0) {
     throw new Error(`"${first}" only works for agents inside a session`);
   }
@@ -73,11 +76,14 @@ async function start(argv) {
       "max-turns": { type: "string", default: "40" },
       minutes: { type: "string", default: "30" },
       "dangerously-skip-permissions": { type: "boolean" },
+      yolo: { type: "boolean" },
+      version: { type: "boolean", default: false },
       resume: { type: "boolean", short: "r", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
   if (o.help) return void console.log(HELP);
+  if (o.version) return void console.log(version);
   const problem = (positionals.join(" ") || (process.stdin.isTTY ? "" : await readAll(process.stdin))).trim();
   if (!problem && !(process.stdin.isTTY && process.stdout.isTTY)) {
     console.log(HELP);
@@ -99,7 +105,7 @@ async function start(argv) {
   const efforts = { ...settings.efforts, ...perAgent(o.effort, "--effort") };
   const compactAt = Number(o["compact-at"] ?? settings.compactAt);
   if (!(compactAt >= 10 && compactAt <= 95)) throw new Error("--compact-at wants a number from 10 to 95");
-  const choices = { models, efforts, compactAt, skipPermissions: o["dangerously-skip-permissions"] ?? settings.skipPermissions, name: settings.name, off: o.agents ? [] : settings.off };
+  const choices = { models, efforts, compactAt, skipPermissions: o.yolo ?? o["dangerously-skip-permissions"] ?? settings.skipPermissions, name: settings.name, off: o.agents ? [] : settings.off };
   const start = (problem, room) => run({
     problem, room, names, cwd, choices, verbose: o.verbose,
     maxTurns: positive(o["max-turns"], "--max-turns"),
