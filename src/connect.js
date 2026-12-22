@@ -19,10 +19,24 @@ const ACCOUNT = {
 };
 export const installCommand = (name) => ACCOUNT[name].install;
 
+const EMAIL_FROM_STATUS = {
+  claude: (out) => JSON.parse(out).email,
+  gemini: (out) => out.match(/\S+@[\w.-]*\w/)?.[0],
+};
+const EMAIL_TTL = 5000;
+const seenEmail = {};
+
 // "on", "signed out" or "not installed". If a CLI cannot say, let it try.
 export async function check(name) {
+  delete seenEmail[name];
   try {
-    await run(AGENTS[name].bin, ACCOUNT[name].status);
+    const out = await run(AGENTS[name].bin, ACCOUNT[name].status);
+    if (EMAIL_FROM_STATUS[name]) {
+      try {
+        const email = EMAIL_FROM_STATUS[name](out);
+        if (email) seenEmail[name] = { email, at: Date.now() };
+      } catch { /* ignore unparseable status output */ }
+    }
   } catch (e) {
     if (e.code === "ENOENT") return "not installed";
     if (e.code === 1) return "signed out";
@@ -33,10 +47,13 @@ export async function check(name) {
 // The email of the account a CLI is signed in to, or null if it cannot say.
 const EMAIL = {
   codex: async () => (await askCodex("account/read", {}))?.account?.email,
-  claude: async () => JSON.parse(await run("claude", ACCOUNT.claude.status)).email,
-  gemini: async () => (await run("agy", ACCOUNT.gemini.status)).match(/\S+@[\w.-]*\w/)?.[0],
+  claude: async () => EMAIL_FROM_STATUS.claude(await run("claude", ACCOUNT.claude.status)),
+  gemini: async () => EMAIL_FROM_STATUS.gemini(await run("agy", ACCOUNT.gemini.status)),
 };
 export async function account(name) {
+  const cached = seenEmail[name];
+  delete seenEmail[name];
+  if (cached && Date.now() - cached.at < EMAIL_TTL) return cached.email;
   try { return await EMAIL[name]() ?? null; } catch { return null; }
 }
 
