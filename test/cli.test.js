@@ -18,14 +18,17 @@ function open(t, cwd, ...args) {
   const env = { ...process.env, PATH: `${path.join(root, "test/stubs")}:${process.env.PATH}`, STUB_MODE: "ok", CODEX_HOME: cwd,
     GROUPCHAT_SETTINGS: path.join(cwd, "settings.json"), NODE_OPTIONS: `--import=${path.join(root, "test/stubs/terminal.js")}` };
   for (const name of ["ROOM", "AGENT", "CHILD", "SCREEN"]) delete env[`GROUPCHAT_${name}`];
-  const child = spawn(path.join(root, "bin/groupchat"), args, { cwd, env, detached: true, stdio: ["pipe", "ignore", "pipe"] });
+  const child = spawn(path.join(root, "bin/groupchat"), args, { cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
   const exit = once(child, "exit");
+  let stdout = "";
   let stderr = "";
+  child.stdout.on("data", (chunk) => { stdout += chunk; });
   child.stderr.on("data", (chunk) => { stderr += chunk; });
   // All of its group, as after an update the first process waits for the next.
   t.after(async () => { try { process.kill(-child.pid, "SIGTERM"); } catch { /* it has quit */ } await exit; });
   return {
     exit,
+    get output() { return stdout; },
     async press(...keys) {
       for (const key of keys) {
         child.stdin.write(KEYS[key] ?? key);
@@ -53,9 +56,7 @@ test("checks turned back on in the menu stay on after an update, despite --yolo"
   await chat.press("down", "left", "down", "down", "right");
   await chat.until(() => JSON.parse(fs.readFileSync(path.join(cwd, "settings.json"), "utf8")).skipPermissions === false);
   await chat.press("up", "up", "up", "/update", "enter");
-  await chat.until(() => fs.existsSync(room.handoverFile));
-  await chat.until(() => !fs.existsSync(room.handoverFile));
-  await delay(500);
+  await chat.until(() => chat.output.includes("updated"));
   await chat.press("again", "enter");
   await chat.until(() => said(room, "claude") === 2);
   assert.doesNotMatch(args(), /bypassPermissions/);

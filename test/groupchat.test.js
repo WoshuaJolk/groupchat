@@ -91,7 +91,7 @@ test("three agents answer once each, and it ends when they go quiet", () => {
 
 test("an idle agent is woken by a message, and may leave the reply unanswered", () => {
   const cwd = tmp();
-  const r = session(cwd, "wake", "-a", "codex,claude");
+  const r = session(cwd, "wake", "-a", "codex,claude", "@claude");
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const room = Room.latest(cwd);
   assert.deepEqual(room.messages().map((m) => m.text), ["question", "reply"]);
@@ -191,6 +191,35 @@ test("stop pauses queued turns and leaves an idle chat alone", { timeout: 12_000
   const [, signal] = await exit;
   assert.equal(signal, null, stderr);
   assert.equal(Room.latest(cwd).takeOver().paused, false);
+});
+
+test("submitting and finishing turns wake the chat before the file poll", { timeout: 10_000 }, async (t) => {
+  const cwd = tmp();
+  const slowPoll = path.join(cwd, "slow-poll.mjs");
+  fs.writeFileSync(slowPoll, `
+    const timeout = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, ms, ...args) => timeout(fn, ms === 250 ? 10_000 : ms, ...args);
+  `);
+  const child = spawn(process.execPath, ["--import", path.join(root, "test/stubs/terminal.js"), "--import", slowPoll, BIN,
+    "--agents", "codex,claude", "@codex first question"], {
+    cwd, env: env({ STUB_MODE: "ok", CODEX_HOME: cwd }), stdio: ["pipe", "ignore", "inherit"],
+  });
+  const exit = once(child, "exit");
+  t.after(async () => { child.kill(); await exit; });
+  const waitForClaude = async (count) => {
+    for (let i = 0; i < 100; i++) {
+      const messages = Room.latest(cwd)?.messages() ?? [];
+      if (messages.filter((m) => m.from === "claude").length === count) return;
+      await delay(30);
+    }
+    assert.fail(`Claude did not reach reply ${count} before the file poll`);
+  };
+
+  await waitForClaude(1);
+  child.stdin.write("second question\r");
+  await waitForClaude(2);
+  child.stdin.write("/quit\r");
+  assert.deepEqual(await exit, [0, null]);
 });
 
 const SKIP_FLAGS = {
@@ -379,12 +408,12 @@ test("one agent leads when named, even if others are ready earlier", () => {
 });
 
 test("the first prompt goes to one ready agent while another lookup waits", { timeout: 12_000 }, async (t) => {
-  for (const question of ["@codex solve it", "solve it"]) {
+  for (const [question, delayed] of [["@codex solve it", "STUB_GEMINI_STATUS_GATE"], ["solve it", "STUB_GEMINI_CATALOG_GATE"]]) {
     const cwd = tmp();
     const catalog = path.join(cwd, "catalog-ready");
     const reply = path.join(cwd, "reply-ready");
     const child = spawn(BIN, [question], {
-      cwd, env: env({ STUB_MODE: "ok", CODEX_HOME: cwd, STUB_GEMINI_CATALOG_GATE: catalog, STUB_REPLY_GATE: reply }),
+      cwd, env: env({ STUB_MODE: "ok", CODEX_HOME: cwd, [delayed]: catalog, STUB_REPLY_GATE: reply, STUB_RECORD_PROMPTS: "1" }),
       stdio: ["ignore", "ignore", "inherit"],
     });
     const exit = once(child, "exit");
@@ -406,6 +435,8 @@ test("the first prompt goes to one ready agent while another lookup waits", { ti
     assert.equal(lead.length, 1);
     assert.notEqual(lead[0], "gemini");
     if (question.startsWith("@")) assert.equal(lead[0], "codex");
+    const prompt = fs.readFileSync(path.join(Room.latest(cwd).dir, `prompt-${lead[0]}`), "utf8");
+    assert.match(prompt.split("\n")[0], /Gemini/);
     fs.writeFileSync(reply, "");
     fs.writeFileSync(catalog, "");
     assert.deepEqual(await exit, [0, null]);
@@ -413,6 +444,33 @@ test("the first prompt goes to one ready agent while another lookup waits", { ti
     assert.equal(messages[0], lead[0]);
     assert.deepEqual(messages.sort(), names.sort());
   }
+});
+
+test("submitting before a status check finishes waits before showing setup", { timeout: 10_000 }, async (t) => {
+  const cwd = tmp();
+  const status = path.join(cwd, "status-ready");
+  for (const name of ["codex", "claude"]) fs.writeFileSync(path.join(cwd, name), "");
+  const child = spawn(process.execPath, ["--import", path.join(root, "test/stubs/terminal.js"), BIN], {
+    cwd, env: env({ STUB_MODE: "ok", STUB_SIGNED_OUT: cwd, STUB_GEMINI_STATUS_GATE: status, NO_COLOR: "1" }),
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const exit = once(child, "exit");
+  t.after(async () => { fs.writeFileSync(status, ""); child.kill(); await exit; });
+  let output = "";
+  child.stdout.on("data", (chunk) => { output += chunk; });
+  const waitFor = async (predicate) => {
+    for (let i = 0; i < 100 && !predicate(); i++) await delay(30);
+    assert.ok(predicate());
+  };
+  await waitFor(() => output.includes("\x1b[?1049h"));
+  child.stdin.write("solve it\r");
+  await delay(300);
+  assert.doesNotMatch(output, /enter to sign in|enter to undefined/);
+  fs.writeFileSync(status, "");
+  await waitFor(() => Room.latest(cwd)?.messages().some((m) => m.from === "gemini"));
+  assert.doesNotMatch(output, /enter to sign in|enter to undefined/);
+  child.stdin.write("/quit\r");
+  assert.deepEqual(await exit, [0, null]);
 });
 
 test("a resumed agent checks the account before reusing its conversation", () => {

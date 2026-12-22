@@ -12,6 +12,7 @@ const email = () => {
 if (["login", "logout", "auth"].includes(process.argv[2])) {
   const mark = `${process.env.STUB_SIGNED_OUT ?? "/nonexistent"}/${process.env.STUB_BIN}`;
   if (process.argv.some((a) => a.endsWith("status"))) {
+    if (process.env.STUB_BIN === "agy") await waitForFile(process.env.STUB_GEMINI_STATUS_GATE);
     console.log(process.env.STUB_BIN === "claude" ? JSON.stringify({ email: email() }) : `Signed in as ${email()} (Google OAuth).`);
     process.exit(fs.existsSync(mark) ? 1 : 0);
   }
@@ -82,6 +83,7 @@ const heard = async () => {
 };
 const prompt = me === "gemini" ? process.argv.at(-1) : me === "claude" ? await heard() : fs.readFileSync(0, "utf8");
 const mode = process.env.STUB_MODE;
+if (process.env.STUB_RECORD_PROMPTS) fs.writeFileSync(`${process.env.GROUPCHAT_ROOM}/prompt-${me}`, prompt);
 await waitForFile(process.env.STUB_REPLY_GATE);
 if (mode === "quota" && me === "codex") {
   const quota = `${process.env.GROUPCHAT_ROOM}/quota-reached`;

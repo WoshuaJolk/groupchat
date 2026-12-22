@@ -107,18 +107,27 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   let printed = 0;
   let stopReason = null;
   let firstMessage = null; // resolves the opening question, if there is one
+  let haveConnection;
   let openingPending = true;
   const openingCalls = new Set();
+  let workQueued = true;
   let wakeLoop;
-  const waitForWork = () => new Promise((resolveWait) => {
-    const finish = () => {
-      clearTimeout(poll);
-      wakeLoop = null;
-      resolveWait();
-    };
-    const poll = setTimeout(finish, POLL_MS);
-    wakeLoop = finish;
-  });
+  const wakeScheduler = () => {
+    workQueued = true;
+    wakeLoop?.();
+  };
+  const waitForWork = async () => {
+    if (!workQueued) await new Promise((resolveWait) => {
+      const finish = () => {
+        clearTimeout(poll);
+        wakeLoop = null;
+        resolveWait();
+      };
+      const poll = setTimeout(finish, POLL_MS);
+      wakeLoop = finish;
+    });
+    workQueued = false;
+  };
 
   const flush = () => {
     const all = room.messages();
@@ -185,7 +194,12 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
       }
       if (got.resting !== undefined && got.resting !== seat.resting) {
         seat.resting = got.resting;
-        if (seat.resting) { seat.doing = null; seat.connected = true; if (interactive) checkQuota(seat.name); }
+        if (seat.resting) {
+          seat.doing = null;
+          seat.connected = true;
+          if (interactive) checkQuota(seat.name);
+          wakeScheduler();
+        }
         else { seat.turns++; seat.busy = false; } // woken by its job
       }
       // Nothing left to stay open for.
@@ -193,18 +207,21 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
       if (got.context) meter.context = { window: compact.window, ...got.context };
     };
 
+    const finishTurn = () => {
+      seat.child = null;
+      wakeScheduler();
+    };
     const onEnd = async (code, spawnError) => {
       seat.doing = null;
       flush();
-      if (stopReason || seat.halted || status[seat.name] !== "on") { seat.child = null; return; }
+      if (stopReason || seat.halted || status[seat.name] !== "on") return finishTurn();
       if (seat.name === "codex" && seat.session) meter.context = codexContext(seat.session) ?? meter.context;
       if (interactive) checkQuota(seat.name);
       // The exit code of one that was picked up is not known.
       if ((code === 0 || running || seat.resting) && !seat.error) {
-        seat.child = null;
         seat.failures = 0;
         seat.connected = true;
-        return;
+        return finishTurn();
       }
       const why = spawnError ?? seat.error ?? `exit code ${code}`;
       seat.failures++;
@@ -217,7 +234,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
         out(`${style.icon(seat.name)} ${dim(`trying again: ${style.clean(why)}`)}`);
         seat.next = seat.session ? "Your last turn was cut off by an error. Pick up where you left off." : prompt ?? opening(seat);
       }
-      seat.child = null;
+      finishTurn();
     };
 
     const log = path.join(room.dir, `${seat.name}.log`);
@@ -238,7 +255,12 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   const killAll = (signal) => {
     for (const { child } of seats) child?.kill(signal);
   };
-  const stop = (reason) => { stopReason ??= reason; };
+  const stop = (reason) => {
+    stopReason ??= reason;
+    haveConnection?.(false);
+    setUp?.();
+    wakeScheduler();
+  };
   // Cut everyone's turn short but stay open. They keep what they had done.
   const halt = (why) => {
     const hadWork = (!paused && openingPending && seats.some(canLead))
@@ -336,7 +358,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     tell(`${title(name)} joined`);
     renew();
     if (!openingPending && !leadIsOnIt()) start(seat);
-    wakeLoop?.();
+    wakeScheduler();
   };
   // Connecting and disconnecting is for every chat, so follow what others do.
   let offElsewhere = loadSettings().off;
@@ -388,14 +410,13 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     names.forEach(reportAway);
   };
 
-  let haveConnection;
   const firstConnection = new Promise((resolveConnection) => { haveConnection = resolveConnection; });
   const checks = names.map(async (name) => {
     status[name] = choices.off.includes(name) ? "disconnected" : await check(name);
     if (status[name] === "on") haveConnection(true);
     else if (!interactive && greeted) reportAway(name);
     composer?.refresh();
-    wakeLoop?.();
+    wakeScheduler();
   });
   Promise.all(checks).then(() => haveConnection(false));
   let loaded = false;
@@ -404,9 +425,9 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     await checks[i];
     if (status[name] === "on") return load(name);
     if (status[name] === "disconnected") return account(name);
-  }).then(() => wakeLoop?.()))).then(() => {
+  }).then(wakeScheduler))).then(() => {
     loaded = true;
-    wakeLoop?.();
+    wakeScheduler();
   });
   await background;
   if (interactive) {
@@ -426,6 +447,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
         renew();
         chooseLead(text);
         room.post(USER, text, { name: userName(choices) });
+        wakeScheduler();
       },
       onCommand: (name) => {
         if (name === "/stop") return room && halt("everyone stopped");
@@ -448,6 +470,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
         updating = true;
         composer.flash("updating…", 600_000);
         if (!room) { stop("update"); firstMessage(null); }
+        else wakeScheduler();
       },
       onQuit: (reason) => {
         if (stopReason) { killAll("SIGKILL"); process.exit(130); }
@@ -455,9 +478,9 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
         firstMessage(null);
       },
     });
-    await Promise.race([firstConnection, asked]);
+    await firstConnection;
     checked = true;
-    if (!names.some((n) => status[n] === "on")) setup.show();
+    if (!stopReason && !names.some((n) => status[n] === "on")) setup.show();
     greet();
     // The header's dots hop until the first message; then it is whoever is working.
     let before = "";
@@ -470,7 +493,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
       before = now;
     }, 130);
     updateAvailable().then((yes) => { if (yes) { notice = "/update available"; composer.refresh(); } });
-    if (setup.open) await Promise.race([new Promise((resolve) => { setUp = resolve; }), asked]);
+    if (setup.open) await new Promise((resolve) => { setUp = resolve; });
     if (!room && !stopReason) problem ||= await asked;
     if (stopReason && !room) {
       clearInterval(timer);
@@ -480,7 +503,11 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
       return updating ? { update: true } : 0;
     }
   } else {
-    if (!await firstConnection) throw new Error("no agents connected");
+    if (!await firstConnection) {
+      removeSignalHandlers();
+      if (stopReason) return 1;
+      throw new Error("no agents connected");
+    }
   }
 
   const topic = room?.info.problem ?? problem;
@@ -500,7 +527,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   paused = Boolean(handover.paused) && !problem;
   if (handover.note) composer?.flash(handover.note, 4000);
   for (const seat of seats) if (handover.running?.[seat.name]) startTurn(seat, null, handover.running[seat.name]);
-  const others = (seat) => names.filter((n) => n !== seat.name && status[n] === "on");
+  const others = (seat) => names.filter((n) => n !== seat.name && (status[n] === undefined || status[n] === "on"));
   const opening = (seat) => kickoff({ me: seat.name, others: others(seat), live: AGENTS[seat.name].live, problem: topic, name: userName(choices) });
   const cut = new Set(handover.cut);
   // An agent's first turn, wherever the conversation has got to.

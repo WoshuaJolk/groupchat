@@ -88,6 +88,7 @@ export class Room {
     return msg;
   }
 
+  // A read-only snapshot, reused until new messages arrive.
   messages() {
     const known = this.#log;
     const latest = fs.statSync(this.logFile);
