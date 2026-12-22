@@ -7,7 +7,13 @@ import path from "node:path";
 
 export const USER = "you";
 
+const sameFile = (a, b) => a?.ino === b.ino && a?.dev === b.dev;
+
 export class Room {
+  #log;
+  #offset = 0;
+  #messages = [];
+
   constructor(dir) {
     this.dir = path.resolve(dir);
     this.logFile = path.join(this.dir, "log.jsonl");
@@ -83,9 +89,34 @@ export class Room {
   }
 
   messages() {
-    const raw = fs.readFileSync(this.logFile, "utf8");
-    // Ignore a trailing partial line if a write is in flight.
-    return raw.slice(0, raw.lastIndexOf("\n") + 1).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    const known = this.#log;
+    const latest = fs.statSync(this.logFile);
+    if (sameFile(known, latest) && known.size === latest.size && known.mtimeMs === latest.mtimeMs && known.ctimeMs === latest.ctimeMs) {
+      return this.#messages;
+    }
+
+    const fd = fs.openSync(this.logFile, "r");
+    try {
+      const log = fs.fstatSync(fd);
+      const appended = sameFile(known, log) && log.size > known.size;
+      const offset = appended ? this.#offset : 0;
+      const bytes = Buffer.allocUnsafe(log.size - offset);
+      let length = 0;
+      while (length < bytes.length) {
+        const read = fs.readSync(fd, bytes, length, bytes.length - length, offset + length);
+        if (!read) break;
+        length += read;
+      }
+      // Leave a partial line (including a partial UTF-8 character) for next time.
+      const end = bytes.subarray(0, length).lastIndexOf(10) + 1;
+      const fresh = bytes.toString("utf8", 0, end).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+      // Publish a new snapshot only when the previous one has changed.
+      if (!appended) this.#messages = fresh;
+      else if (fresh.length) this.#messages = this.#messages.concat(fresh);
+      this.#offset = offset + end;
+      this.#log = log;
+      return this.#messages;
+    } finally { fs.closeSync(fd); }
   }
 
   cursorFile(who) {

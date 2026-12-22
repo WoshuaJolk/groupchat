@@ -36,6 +36,38 @@ test("messages reach the others once, and shell characters survive stdin", () =>
   assert.match(as(room, "codex", ["read"]).stdout, /nothing new/);
 });
 
+test("a transcript reuses its snapshot until a complete message is appended", () => {
+  const room = newRoom();
+  const writer = new Room(room.dir);
+  writer.post("codex", "first");
+  const first = room.messages();
+  assert.equal(room.messages(), first);
+  assert.deepEqual(room.take("claude"), first);
+
+  const line = Buffer.from(JSON.stringify({ from: "codex", kind: "say", text: "hello 🪿" }) + "\n");
+  const split = line.indexOf("🪿") + 2;
+  fs.appendFileSync(writer.logFile, line.subarray(0, split));
+  assert.equal(room.messages(), first);
+  assert.deepEqual(room.take("claude"), []);
+  fs.appendFileSync(writer.logFile, line.subarray(split));
+  assert.deepEqual(room.take("claude").map((message) => message.text), ["hello 🪿"]);
+  assert.deepEqual(room.take("claude"), []);
+  assert.equal(first.length, 1);
+});
+
+test("a transcript rereads a replaced or shortened log", () => {
+  const room = newRoom();
+  room.post("codex", "first");
+  room.messages();
+  fs.writeFileSync(`${room.logFile}.new`, JSON.stringify({ text: "replacement" }) + "\n");
+  fs.renameSync(`${room.logFile}.new`, room.logFile);
+  assert.deepEqual(room.messages(), [{ text: "replacement" }]);
+  fs.truncateSync(room.logFile);
+  assert.deepEqual(room.messages(), []);
+  room.post("claude", "second");
+  assert.deepEqual(room.messages().map((message) => message.text), ["second"]);
+});
+
 test("wait returns when a message arrives, and on timeout", async () => {
   const room = newRoom();
   setTimeout(() => room.post("codex", "ping"), 300);
