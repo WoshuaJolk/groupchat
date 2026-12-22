@@ -3,6 +3,7 @@ import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { createInput } from "../src/input.js";
 import { createView } from "../src/view.js";
+import { goesOn } from "../src/width.js";
 import { wrapRows } from "../src/width.js";
 
 test("rows cut from styled text keep their style", () => {
@@ -34,7 +35,7 @@ test("dragging selects text, in either direction", () => {
   assert.equal(view.selection, "");
   view.extend(0, 6);
   assert.equal(view.selection, "there\ngen");
-  assert.match(view.show(20, 5)[0], /hello \x1b\[7mthere/);
+  assert.match(view.show(20, 5)[0], /hello \x1b\[48;[\d;]+mthere/);
 });
 
 test("mouse events are told apart from typing, even when cut in two", async () => {
@@ -51,4 +52,20 @@ test("mouse events are told apart from typing, even when cut in two", async () =
   input.stop();
   assert.deepEqual(got.filter((x) => x.includes(",")), ["up,6,4", "press,1,0", "drag,1,2", "release,1,2"]);
   assert.deepEqual(got.filter((x) => !x.includes(",")), ["a", "b", "up", "escape"]);
+});
+
+test("copied messages come without the margin, the icons and the wrapping", () => {
+  // as message() lays them out: marked where a line only goes on
+  const view = createView();
+  view.add(`\x1b[1m❋\x1b[0m one two\n${goesOn(true)}  three abc\n${goesOn(false)}  def\n  • item\n${goesOn(true)}    more\n      code\n  \n\x1b[1m◆\x1b[0m next`, 40);
+  const shown = () => view.show(40, 9);
+  shown();
+  view.select(0, 0);
+  view.extend(8, 30);
+  assert.equal(view.selection, "one two three abcdef\n• item more\n    code\n\nnext");
+  assert.ok(shown()[1].startsWith(`${goesOn(true)}  \x1b[48;`));
+  assert.equal(shown()[6], "  ");
+  view.select(1, 0);
+  view.extend(1, 6);
+  assert.equal(view.selection, "three");
 });

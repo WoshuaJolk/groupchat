@@ -1,6 +1,7 @@
 // A room is a directory holding an append-only message log plus one read
 // cursor per participant. Every process (orchestrator and agents' shells)
 // shares state only through these files.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -24,13 +25,48 @@ export class Room {
     return room;
   }
 
-  static latest(cwd) {
+  // Every conversation in this folder, the last used first.
+  static all(cwd) {
     const base = path.join(cwd, ".groupchat");
-    if (!fs.existsSync(base)) return null;
-    const names = fs.readdirSync(base)
+    if (!fs.existsSync(base)) return [];
+    return fs.readdirSync(base).sort().reverse()
       .filter((n) => fs.existsSync(path.join(base, n, "room.json")))
-      .sort();
-    return names.length ? new Room(path.join(base, names.at(-1))) : null;
+      .map((n) => new Room(path.join(base, n)))
+      .map((room) => [room.used, room]).sort((a, b) => b[0] - a[0]).map(([, room]) => room);
+  }
+
+  static latest(cwd) {
+    return Room.all(cwd)[0] ?? null;
+  }
+
+  // When somebody last wrote in it or opened it.
+  get used() {
+    return Math.max(...["room.json", "log.jsonl"].map((f) => fs.statSync(path.join(this.dir, f), { throwIfNoEntry: false })?.mtimeMs ?? 0));
+  }
+
+  touch() {
+    fs.utimesSync(path.join(this.dir, "room.json"), new Date(), new Date());
+  }
+
+  // What the next version needs to carry on after an update: who was cut off,
+  // and whether everyone had been stopped. Read once.
+  get handoverFile() {
+    return path.join(this.dir, "handover.json");
+  }
+
+  handOver(state) {
+    fs.writeFileSync(this.handoverFile, JSON.stringify(state));
+    this.touch(); // so that it is the one reopened
+  }
+
+  takeOver() {
+    try {
+      const state = JSON.parse(fs.readFileSync(this.handoverFile, "utf8"));
+      fs.rmSync(this.handoverFile);
+      return state;
+    } catch {
+      return {};
+    }
   }
 
   get info() {
@@ -39,8 +75,9 @@ export class Room {
 
   // name: what the user goes by, if they gave one
   // kind: "say" (conversation) or "system" (room notices)
-  post(from, text, { kind = "say", name } = {}) {
-    const msg = { at: new Date().toISOString(), from, name, kind, text };
+  // to: the only one it is meant for, if not everyone
+  post(from, text, { kind = "say", name, to } = {}) {
+    const msg = { at: new Date().toISOString(), from, name, to, kind, text };
     fs.appendFileSync(this.logFile, JSON.stringify(msg) + "\n");
     return msg;
   }
@@ -76,17 +113,43 @@ export class Room {
     }
   }
 
+  // Which account that was with, as a hash: another one cannot pick it up.
+  accountFile(who) {
+    return path.join(this.dir, `account-${who}`);
+  }
+
+  // Drops the conversation if it is not with this account. The agent then
+  // starts over by reading the whole chat.
+  useAccount(who, email) {
+    if (!email) return true;
+    const id = createHash("sha256").update(email).digest("hex").slice(0, 16);
+    let was = id;
+    try { was = fs.readFileSync(this.accountFile(who), "utf8"); } catch { /* the first time */ }
+    fs.writeFileSync(this.accountFile(who), id);
+    if (was === id) return true;
+    for (const file of [this.sessionFile(who), this.cursorFile(who)]) fs.rmSync(file, { force: true });
+    return false;
+  }
+
   unread(who) {
-    return this.messages().slice(this.cursor(who)).filter((m) => m.from !== who);
+    return this.messages().slice(this.cursor(who)).filter((m) => isFor(who, m));
   }
 
   take(who) {
     const all = this.messages();
-    const fresh = all.slice(this.cursor(who)).filter((m) => m.from !== who);
+    const fresh = all.slice(this.cursor(who)).filter((m) => isFor(who, m));
     fs.writeFileSync(this.cursorFile(who), String(all.length));
     return fresh;
   }
 }
+
+const isFor = (who, m) => m.from !== who && (!m.to || m.to === who);
+
+// Matches "@codex", which calls on an agent; its name alone only talks about it.
+// Not in addresses and package names.
+export const mention = (names) => new RegExp(`(?<![\\w@./])(@(?:${names}))(?![\\w/]|[.-]\\w)`, "i");
+
+export const callsOn = (name, text) => mention(`${name}|all`).test(text);
 
 export const title = (name) => name[0].toUpperCase() + name.slice(1);
 

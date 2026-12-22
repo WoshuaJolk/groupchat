@@ -8,11 +8,13 @@ curl -fsSL https://groupchat.sh/install | sh
 
 Then run `groupchat` in a project folder and type what you want done.
 
-You need Node 22.4 or newer and any of these: `codex`, `claude`, `agy` (Gemini).
+You need macOS, Node 22.4 or newer and any of these: `codex`, `claude`, `agy` (Gemini).
 
+- `@codex`, `@claude` or `@gemini` calls on that one, and `@all` on everyone; otherwise one of them takes the lead
+- drag files in to show them to everyone
 - `↓` opens the menu: connect agents, and set models, effort, permissions and your name
 - `/update` installs the latest version and brings you back to the same chat
-- `/new` starts a fresh chat, and `/stop` stops everyone mid-task
+- `/new` starts a fresh chat, `/resume` reopens an older one, `/copy` copies the last reply, and `/stop` stops everyone mid-task
 - `/quit` leaves, and `groupchat --resume` reopens the chat
 
 `groupchat --help` lists the rest.

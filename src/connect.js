@@ -1,10 +1,11 @@
 // Whether each agent can take part, and setting up the ones that cannot.
-// Disconnecting only leaves the chat; nobody is signed out of an account.
+// Disconnecting only leaves the chats; nobody is signed out of an account until
+// they sign in to another.
 import { spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { AGENTS } from "./agents.js";
-import { run } from "./ask.js";
+import { askCodex, run } from "./ask.js";
 
 // Where installers put things, which a terminal may not know about yet.
 const LOCAL_BIN = path.join(os.homedir(), ".local/bin");
@@ -14,7 +15,7 @@ if (!(process.env.PATH ?? "").split(path.delimiter).includes(LOCAL_BIN)) process
 const ACCOUNT = {
   codex: { status: ["login", "status"], login: ["login"], install: "curl -fsSL https://chatgpt.com/codex/install.sh | sh" },
   claude: { status: ["auth", "status"], login: ["auth", "login"], install: "curl -fsSL https://claude.ai/install.sh | bash" },
-  gemini: { status: ["login", "--status"], login: ["login"], install: "curl -fsSL https://antigravity.google/cli/install.sh | bash" },
+  gemini: { status: ["login", "--status"], login: ["login"], logout: ["logout"], install: "curl -fsSL https://antigravity.google/cli/install.sh | bash" },
 };
 export const installCommand = (name) => ACCOUNT[name].install;
 
@@ -29,15 +30,27 @@ export async function check(name) {
   return "on";
 }
 
+// The email of the account a CLI is signed in to, or null if it cannot say.
+const EMAIL = {
+  codex: async () => (await askCodex("account/read", {}))?.account?.email,
+  claude: async () => JSON.parse(await run("claude", ACCOUNT.claude.status)).email,
+  gemini: async () => (await run("agy", ACCOUNT.gemini.status)).match(/\S+@[\w.-]*\w/)?.[0],
+};
+export async function account(name) {
+  try { return await EMAIL[name]() ?? null; } catch { return null; }
+}
+
 const inTerminal = (command, args, options) => new Promise((resolve) => {
   spawn(command, args, { stdio: "inherit", ...options }).on("error", resolve).on("close", resolve);
 });
 
 // Installs the CLI if need be, then runs its own sign-in if need be. `lend`
-// hands over the terminal for as long as that takes. Resolves with check().
-export async function connect(name, lend) {
+// hands over the terminal for as long as that takes. With `another` it signs in
+// even if it already is. Resolves with check(), or "disconnected" if given up.
+export async function connect(name, lend, { another = false } = {}) {
   let now = await check(name);
-  if (now === "on") return now;
+  if (now === "on" && !another) return now;
+  let failed = false;
   await lend(async () => {
     if (now === "not installed") {
       console.log(`$ ${installCommand(name)}\n`);
@@ -51,7 +64,11 @@ export async function connect(name, lend) {
         process.stdin.pause();
       }
     }
-    if (now === "signed out") await inTerminal(AGENTS[name].bin, ACCOUNT[name].login);
+    const { login, logout } = ACCOUNT[name];
+    // Or it might take the account it has for an answer.
+    if (now === "on" && logout) await inTerminal(AGENTS[name].bin, logout);
+    if (now !== "not installed") failed = Boolean(await inTerminal(AGENTS[name].bin, login));
   });
-  return check(name);
+  now = await check(name);
+  return now === "on" && another && failed ? "disconnected" : now;
 }

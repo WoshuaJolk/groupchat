@@ -30,6 +30,8 @@ export function createInput(stdin, { onKey, onMouse }) {
     clearTimeout(timer);
     const text = rest + decoder.write(chunk);
     rest = text === "\x1b" ? "" : text.match(CUT_OFF)?.[0] ?? ""; // alone, it is the escape key
+    // Not every terminal marks dropped files as a paste.
+    if (/^(["']?\/|file:)[^\x1b\r\n]{4,}$/.test(text)) return pass(`\x1b[200~${text}\x1b[201~`);
     pass(text.slice(0, text.length - rest.length));
     if (rest) timer = setTimeout(() => { const late = rest; rest = ""; pass(late); }, 30);
   };

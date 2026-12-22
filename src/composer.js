@@ -1,7 +1,8 @@
 // The input line at the bottom of a session. createEditor() is the text being
 // typed; createComposer() keeps it pinned below the scrolling conversation.
-import { commandRows, isCommand, matching } from "./commands.js";
-import { clean, command, dim, icon } from "./style.js";
+import { chatRows, commandRows, isCommand, matching } from "./commands.js";
+import { clean, command, dim, icon, mentions, pill } from "./style.js";
+import { createFiles } from "./files.js";
 import { createInput, copy } from "./input.js";
 import { createView } from "./view.js";
 import { cells, graphemes } from "./width.js";
@@ -13,6 +14,8 @@ export function createEditor() {
   let after = "";
   let pasting = false;
   let lastPasted = "";
+  let pasteFrom = 0;
+  const files = createFiles();
   const history = [];
   let at = 0; // position in history; history.length is the draft
   let draft = "";
@@ -37,8 +40,12 @@ export function createEditor() {
 
   // Returns the message when enter submits one, otherwise null.
   const key = (str, k) => {
-    if (k.name === "paste-start") { pasting = true; lastPasted = ""; return null; }
-    if (k.name === "paste-end") { pasting = false; return null; }
+    if (k.name === "paste-start") { pasting = true; lastPasted = ""; pasteFrom = before.length; return null; }
+    if (k.name === "paste-end") {
+      pasting = false;
+      before = before.slice(0, pasteFrom) + files.drop(before.slice(pasteFrom));
+      return null;
+    }
     if (pasting) {
       const s = k.sequence ?? str ?? "";
       if (s === "\r" || (s === "\n" && lastPasted !== "\r")) insert("\n");
@@ -54,9 +61,9 @@ export function createEditor() {
       history.push(text);
       at = history.length;
       set("");
-      return text;
+      return files.expand(text);
     } else if ((k.ctrl && k.name === "w") || (k.meta && k.name === "backspace")) before = before.slice(0, wordLeft());
-    else if (k.name === "backspace") before = graphemes(before).slice(0, -1).join("");
+    else if (k.name === "backspace") before = files.endOf(before) ? before.slice(0, -files.endOf(before)) : graphemes(before).slice(0, -1).join("");
     else if (k.name === "delete" || (k.ctrl && k.name === "d")) after = graphemes(after).slice(1).join("");
     else if (k.ctrl && k.name === "u") before = before.slice(0, lineStart());
     else if (k.ctrl && k.name === "k") after = after.slice(lineEnd());
@@ -118,6 +125,7 @@ export function createEditor() {
     view,
     clear: () => set(""),
     fill: set,
+    paint: (row) => mentions(row, (s) => files.paint(s, command)),
     get text() { return before + after; },
     // Nothing further down to move to, in the text or in the history.
     get atBottom() { return !pasting && !after.includes("\n") && at === history.length; },
@@ -129,7 +137,7 @@ export function createEditor() {
 // when it is open. Also says where the cursor goes within it.
 export function render(editor, { footer, menu = [], working = "", commands = [], placeholder, columns }) {
   const v = editor.view(Math.max(10, columns - 3));
-  const input = isCommand(editor.text) ? v.rows.map(command) : editor.text ? v.rows : [dim(placeholder.slice(0, columns - 3))];
+  const input = isCommand(editor.text) ? v.rows.map(command) : editor.text ? v.rows.map(editor.paint) : [dim(placeholder.slice(0, columns - 3))];
   const rule = dim("─".repeat(columns));
   return {
     lines: ["", ...(working ? [working] : []), ...commands, rule, ...input.map((r, i) => (i ? "  " : `${icon("you")} `) + r), rule, footer, ...menu],
@@ -141,7 +149,19 @@ export function render(editor, { footer, menu = [], working = "", commands = [],
 // The alternate screen, so scrolling is up to us, with mouse events and bracketed
 // paste, which keeps pasted newlines from submitting.
 const TAKE = "\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h";
-const GIVE_BACK = "\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1049l\x1b[?25h";
+const LET_GO = "\x1b[?2004l\x1b[?1006l\x1b[?1002l";
+const GIVE_BACK = `${LET_GO}\x1b[?1049l\x1b[?25h`;
+
+// Between one chat and the next the screen stays up, also over an update, so
+// that what is underneath does not flash by.
+let isUp = process.env.GROUPCHAT_SCREEN === "1";
+const take = (stdout) => {
+  stdout.write(isUp ? TAKE.replace("\x1b[?1049h", "") : TAKE);
+  isUp = false;
+  process.off("exit", neverTaken);
+};
+const neverTaken = () => process.stdout.write(GIVE_BACK);
+if (isUp) process.on("exit", neverTaken);
 const WHEEL_ROWS = 2;
 
 // Owns the terminal while a session runs. The conversation starts at the top and
@@ -156,9 +176,10 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
   let busy = false; // whether the block has a row saying who is working
   let queued = false;
   let picked = null; // which command is picked out while one is being typed
+  let choice = null; // { chats, picked, onPick } while an older chat is being chosen
   let closed = false;
   let lent = false; // the terminal is in use by another program
-  let copied = null; // a timer, while saying so
+  let flashed = null; // { text, timer } while saying something in passing
 
   const goto = (row, col = 1) => `\x1b[${Math.max(1, row)};${col}H`;
   const picking = () => picked !== null && !menu.open && matching(editor.text).length > 0;
@@ -170,11 +191,11 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
     const who = working(columns);
     busy = Boolean(who);
     const bare = setup.open || hidden();
-    const block = setup.open ? { lines: ["", ...setup.lines()], row: 0, col: 0 } : bare ? { lines: [""], row: 0, col: 0 } : render(editor, { footer: footer(columns), commands: picking() ? commandRows(editor.text, picked) : [], menu: menu.lines(), working: who, placeholder: placeholder(), columns });
+    const block = setup.open ? { lines: ["", ...setup.lines()], row: 0, col: 0 } : bare ? { lines: [""], row: 0, col: 0 } : render(editor, { footer: footer(columns), commands: choice ? chatRows(choice.chats, choice.picked, columns) : picking() ? commandRows(editor.text, picked) : [], menu: menu.lines(), working: who, placeholder: choice ? "↑↓ choose  enter open  esc back" : placeholder(), columns });
     height = block.lines.length;
     const lines = view.show(columns, rows - height);
-    if (copied) block.lines[0] = dim("copied");
-    else if (view.away) block.lines[0] = dim(`↓ ${view.unseen ? `${view.unseen} new` : "latest"}`);
+    if (flashed) block.lines[0] = pill(flashed.text, columns);
+    else if (view.away) block.lines[0] = pill(`↓ ${view.unseen ? `${view.unseen} new` : "jump to latest"}`, columns);
     if (!setup.open) while (lines.length < rows - height) lines.push("");
     lines.push(...block.lines);
     while (lines.length < rows) lines.push("");
@@ -201,6 +222,12 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
     refresh();
   };
 
+  const flash = (text, ms = 1500) => {
+    clearTimeout(flashed?.timer);
+    flashed = { text, timer: setTimeout(() => { flashed = null; refresh(); }, ms) };
+    refresh();
+  };
+
   const onMouse = (kind, row, col) => {
     if (kind === "up") view.scroll(WHEEL_ROWS);
     else if (kind === "down") view.scroll(-WHEEL_ROWS);
@@ -210,8 +237,7 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
     } else if (kind === "drag") view.extend(row, col);
     else if (view.selection) {
       copy(view.selection, stdout);
-      clearTimeout(copied);
-      copied = setTimeout(() => { copied = null; refresh(); }, 1500);
+      flash("copied");
     }
     refresh();
   };
@@ -224,6 +250,14 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
     if (setup.open) {
       if (k.ctrl && (k.name === "c" || k.name === "d")) return onQuit("quit");
       setup.key(k).then(refresh);
+      return refresh();
+    }
+    if (choice) {
+      const { chats, picked: at, onPick } = choice;
+      const by = { up: -1, down: 1 }[k.name];
+      if (by) choice.picked = (at + by + chats.length) % chats.length;
+      else choice = null; // anything else goes back
+      if (k.name === "return") onPick(at);
       return refresh();
     }
     // The menu passes on keys it has no use for, so typing goes to the input.
@@ -268,7 +302,13 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
   };
   // Part of the first thing printed, while it is in sight.
   const touchUp = ({ row, col }, text) => { if (!queued && shown.length && !view.top) patch(row, col, text); };
-  const tick = () => { if (busy && !queued) patch(stdout.rows - height + 2, 1, `${working(stdout.columns)}\x1b[K`); };
+  let ticked = "";
+  const tick = () => {
+    if (!busy || queued) return;
+    const row = working(stdout.columns);
+    if (row !== ticked) patch(stdout.rows - height + 2, 1, `\x1b[2K${row}`);
+    ticked = row;
+  };
   // Let `use` have the terminal, then draw everything again.
   const lend = async (use) => {
     input.stop();
@@ -283,21 +323,25 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
     repaint();
   };
   // Leaves the conversation in the terminal, unless it is about to be shown again.
-  const close = ({ keep = true } = {}) => {
+  const close = ({ keep = true, stay = false } = {}) => {
     if (closed) return;
+    if (stay && queued && !lent) draw(); // it will be seen for a while
     closed = true;
-    clearTimeout(copied);
+    clearTimeout(flashed?.timer);
     process.off("exit", restore);
     stdout.off("resize", repaint);
     if (!lent) input.stop();
+    isUp = stay && !lent;
+    if (isUp) return stdout.write(`${LET_GO}\x1b[?25l`);
     restore();
     if (keep) stdout.write(`${view.all(stdout.columns).join("\x1b[0m\n")}\x1b[0m\n`);
   };
 
-  stdout.write(TAKE);
+  take(stdout);
   input.start();
   stdout.on("resize", repaint);
   process.on("exit", restore);
   draw();
-  return { print, refresh, repaint, touchUp, tick, lend, close };
+  const choose = (chats, onPick) => { choice = { chats, picked: 0, onPick }; refresh(); };
+  return { print, flash, choose, refresh, repaint, touchUp, tick, lend, close };
 }

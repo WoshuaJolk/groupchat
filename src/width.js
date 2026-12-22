@@ -14,7 +14,7 @@ export function wrapRows(text, columns) {
   const next = () => { rows.push(row); row = style; used = 0; };
   for (const part of text.split(SGR)) {
     if (SGR.test(part)) {
-      style = /\[0?m$/.test(part) ? "" : style + part;
+      if (part !== AT_SPACE && part !== IN_WORD) style = /\[0?m$/.test(part) ? "" : style + part;
       row += part;
     } else for (const g of graphemes(part)) {
       if (g === "\n" || g === "\r\n") { next(); continue; }
@@ -28,17 +28,23 @@ export function wrapRows(text, columns) {
 }
 // The part of a row from cell `from` up to `to`, as { row, text }: the row with
 // that part highlighted, and the part as plain text.
-export function pick(row, from, to) {
+export function pick(row, from, to, [start, stop] = ["\x1b[7m", "\x1b[27m"]) {
   let out = "", text = "", at = 0, on = false;
   for (const part of row.split(SGR)) {
-    if (SGR.test(part)) { out += part + (on ? "\x1b[7m" : ""); continue; }
+    if (SGR.test(part)) { out += part + (on ? start : ""); continue; }
     for (const g of graphemes(part)) {
       const inside = at >= from && at < to;
-      if (inside !== on) { out += inside ? "\x1b[7m" : "\x1b[27m"; on = inside; }
+      if (inside !== on) { out += inside ? start : stop; on = inside; }
       if (inside) text += g;
       out += g;
       at += cells(g);
     }
   }
-  return { row: out + (on ? "\x1b[27m" : ""), text };
+  return { row: out + (on ? stop : ""), text };
 }
+
+// Marks a row that goes on from the one before, which was only wrapped to fit:
+// at a space, or in the middle of a long word. They do nothing on the screen.
+const AT_SPACE = "\x1b[28m", IN_WORD = "\x1b[28;28m";
+export const goesOn = (atSpace) => (atSpace ? AT_SPACE : IN_WORD);
+export const joint = (row) => (row.includes(AT_SPACE) ? " " : row.includes(IN_WORD) ? "" : "\n");

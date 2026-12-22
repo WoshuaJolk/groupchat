@@ -48,12 +48,12 @@ export function askClaude(subtypes, model) {
   });
 }
 
-export const askCodex = (method) => converse("codex", ["app-server"], [
+export const askCodex = (method, params) => converse("codex", ["app-server"], [
   { id: 0, method: "initialize", params: { clientInfo: { name: "groupchat", version: "0.1.0" } } },
 ], (event, send) => {
   if (event.id === 0) {
     send({ method: "initialized" });
-    send({ id: 1, method });
+    send({ id: 1, method, params });
   }
   return event.id === 1 ? event.result ?? null : undefined;
 });

@@ -6,6 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { isNewer } from "../src/update.js";
 import { kickoff } from "../src/prompt.js";
+import { jobs, killJobs, startJob } from "../src/jobs.js";
 import { Room } from "../src/room.js";
 
 const root = path.join(import.meta.dirname, "..");
@@ -116,10 +117,10 @@ test("--no-dangerously-skip-permissions beats saved settings, and checks are on 
   }
 });
 
-test("codex keeps to the project and to local addresses unless checks are off", () => {
+test("codex writes only in the project, with internet access, unless checks are off", () => {
   const cwd = tmp();
   session(cwd, "ok");
-  assert.match(argsOf(cwd, "codex"), /extends=":workspace".*domains=\{"localhost"="allow","127\.0\.0\.1"="allow"\}.*network_proxy=true/);
+  assert.match(argsOf(cwd, "codex"), /sandbox_mode="workspace-write".*network_access=true/);
 });
 
 test("a missing CLI is noted and the others carry on", () => {
@@ -201,6 +202,53 @@ test("one agent leads: whoever is named, or has the most quota left", () => {
     assert.equal(r.status, 0, r.stdout + r.stderr);
     return Room.latest(cwd).messages()[0].from;
   };
-  assert.equal(first("solve it, Gemini, with codex"), "gemini");
+  assert.equal(first("solve it, @Gemini, like codex did"), "gemini");
   assert.equal(first("solve it"), "claude");
+});
+
+test("the chat used last is the latest, not the one started last", async () => {
+  const cwd = tmp();
+  const first = Room.create(cwd, { problem: "one", agents: [] });
+  await new Promise((r) => setTimeout(r, 15));
+  const second = Room.create(cwd, { problem: "two", agents: [] });
+  assert.deepEqual(Room.all(cwd).map((r) => r.info.problem), ["two", "one"]);
+  await new Promise((r) => setTimeout(r, 15));
+  first.handOver({ cut: ["codex"], paused: false });
+  assert.equal(Room.latest(cwd).dir, first.dir);
+  assert.deepEqual([first.takeOver().cut, first.takeOver(), second.takeOver()], [["codex"], {}, {}]);
+});
+
+test("an agent with another account starts over, and reads the whole chat", () => {
+  const room = Room.create(tmp(), { problem: "one", agents: ["codex"] });
+  room.post("claude", "hello");
+  assert.equal(room.useAccount("codex", "a@example.com"), true);
+  fs.writeFileSync(room.sessionFile("codex"), "s1");
+  room.take("codex");
+  assert.deepEqual([room.useAccount("codex", null), room.useAccount("codex", "a@example.com"), room.session("codex")], [true, true, "s1"]);
+  assert.equal(room.useAccount("codex", "b@example.com"), false);
+  assert.deepEqual([room.session("codex"), room.unread("codex").length], [null, 1]);
+  assert.doesNotMatch(fs.readFileSync(room.accountFile("codex"), "utf8"), /@/);
+});
+
+test("a job outlives the turn that started it, and wakes only its owner", () => {
+  const cwd = tmp();
+  const r = session(cwd, "background", "--agents", "codex,gemini");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const room = Room.latest(cwd);
+  const said = room.messages().filter((m) => m.kind === "say").map((m) => m.text);
+  for (const who of ["codex", "gemini"]) assert.equal(said.filter((t) => t === `${who} was told: hello 42 exit code 0`).length, 1, said.join("\n"));
+  assert.doesNotMatch(r.stdout, /Your job finished/);
+  assert.deepEqual(jobs(room), []);
+});
+
+test("jobs can be stopped, all of them or one agent's", async () => {
+  const room = Room.create(tmp(), { problem: "x", agents: [] });
+  startJob(room, "codex", "sleep 30");
+  startJob(room, "gemini", "sleep 30");
+  const [a, b] = jobs(room);
+  killJobs(room, a.who);
+  assert.deepEqual(jobs(room).map((j) => j.who), [b.who]);
+  killJobs(room);
+  await new Promise((r) => setTimeout(r, 300));
+  for (const { pid } of [a, b]) assert.throws(() => process.kill(-pid, 0));
 });

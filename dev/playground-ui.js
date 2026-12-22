@@ -1,7 +1,7 @@
 // A session with no agents behind it: a sample conversation and the real
 // composer and menu, for changing settings and seeing how things look.
 import { createComposer } from "../src/composer.js";
-import { check, connect } from "../src/connect.js";
+import { account, check, connect } from "../src/connect.js";
 import { createMenu, describeAgents } from "../src/menu.js";
 import { loadCatalogs, loadSettings, resolve, saveSettings, userName } from "../src/settings.js";
 import * as style from "../src/style.js";
@@ -19,6 +19,7 @@ const SAMPLE = [
 if (!process.stdin.isTTY) throw new Error("settings need a terminal");
 const settings = loadSettings();
 const status = {};
+const accounts = {};
 const catalogs = {};
 const meters = createMeters(AGENTS);
 
@@ -27,12 +28,13 @@ const checkQuota = (who, options) =>
 const load = async (who) => {
   status[who] = settings.off.includes(who) ? "disconnected" : await check(who);
   composer.refresh();
+  if (status[who] === "on" || status[who] === "disconnected") accounts[who] = await account(who);
   if (status[who] !== "on") return;
   await loadCatalogs([who], catalogs, () => composer.refresh());
   await checkQuota(who);
 };
 const menu = createMenu({
-  names: AGENTS, choices: settings, catalogs, meters, status,
+  names: AGENTS, choices: settings, catalogs, meters, status, accounts,
   onChange: (field, _, who) => {
     saveSettings(settings);
     if (field === "models") checkQuota(who, { force: true });
@@ -42,8 +44,8 @@ const menu = createMenu({
     settings.off = [...settings.off.filter((n) => n !== who), who];
     saveSettings(settings);
   },
-  onConnect: async (who) => {
-    await connect(who, composer.lend);
+  onConnect: async (who, options) => {
+    if (await connect(who, composer.lend, options) === "disconnected") return composer.repaint();
     settings.off = settings.off.filter((n) => n !== who);
     saveSettings(settings);
     await load(who);

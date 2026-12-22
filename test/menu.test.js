@@ -17,7 +17,7 @@ const setup = () => {
     ],
     claude: [{ id: "opus", label: "Opus 9", efforts: ["low", "high"] }, { id: "haiku", label: "Haiku 9", efforts: [] }],
   };
-  const menu = createMenu({ names: ["codex", "claude", "gemini"], choices, catalogs, meters: createMeters(["codex", "claude", "gemini"]), status, onChange: (...c) => saved.push(c), onConnect: (n) => saved.push(["connect", n]), onDisconnect: (n) => saved.push(["disconnect", n]) });
+  const menu = createMenu({ names: ["codex", "claude", "gemini"], choices, catalogs, meters: createMeters(["codex", "claude", "gemini"]), status, onChange: (...c) => saved.push(c), accounts: { claude: "me@example.com" }, onConnect: (n, { another }) => saved.push([another ? "another" : "connect", n]), onDisconnect: (n) => saved.push(["disconnect", n]) });
   menu.enter();
   return { menu, choices, saved, status };
 };
@@ -122,4 +122,16 @@ test("enter connects an agent that is away, and disconnects from the last row", 
   assert.match(menu.lines()[0], /chatgpt\.com\/codex\/install\.sh/);
   press(menu, "right", "down", "down", "down", "right", "return");
   assert.deepEqual([saved.at(-1), menu.picking], [["disconnect", "claude"], true]);
+
+  press(menu, "down", "down", "down");
+  assert.match(menu.lines()[4], /enter to disconnect me@example\.com/);
+  press(menu, "up", "up", "up");
+  status.claude = "disconnected";
+  assert.match(menu.lines().join("\n"), /enter to connect me@example\.com\n +use another account/);
+  press(menu, "return");
+  assert.deepEqual(saved.at(-1), ["connect", "claude"]);
+  press(menu, "down", "right");
+  assert.match(menu.lines()[1], /enter to use another account/);
+  press(menu, "return");
+  assert.deepEqual([saved.at(-1), menu.picking], [["another", "claude"], true]);
 });

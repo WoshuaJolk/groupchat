@@ -1,5 +1,6 @@
 // The markdown agents tend to write, laid out for the terminal. Returns lines
 // of runs: [{ text, bold, italic, code }]. Anything unrecognised stays as typed.
+import { basename, isAbsolute } from "node:path";
 import { cells, graphemes, widthOf } from "./width.js";
 
 const INLINE = new RegExp([
@@ -7,15 +8,18 @@ const INLINE = new RegExp([
   /\*\*(?<bold>\S|\S.*?\S)\*\*/,
   /(?<![\w*])\*(?<star>[^\s*]|[^\s*][^*]*[^\s*])\*(?![\w*])/,
   /(?<![\w_])_(?<under>[^\s_]|[^\s_][^_]*[^\s_])_(?![\w_])/,
-  /\[(?<label>[^\]]+)\]\((?<url>[^\s)]+)\)/,
+  /\[(?<many>\d+ files(?: \d+)?)\]\(<[^>]+>(?: <[^>]+>)+\)/,
+  /\[(?<label>[^\]]+)\]\((?:<(?<file>[^>]+)>|(?<url>[^\s)]+))\)/,
 ].map((r) => r.source).join("|"));
 
 function inline(s, look = {}) {
   const m = s.match(INLINE);
   if (!m) return s ? [{ ...look, text: s }] : [];
-  const { code, bold, star, under, label, url } = m.groups;
-  const middle = code !== undefined ? [{ ...look, code: true, text: code }]
+  const { many, code, bold, star, under, label, file, url = file } = m.groups;
+  const middle = many ? [{ ...look, code: true, text: many }]
+    : code !== undefined ? [{ ...look, code: true, text: code }]
     : bold !== undefined ? inline(bold, { ...look, bold: true })
+    : label !== undefined && isAbsolute(url) && label.startsWith(basename(url).replace(/[[\]]/g, "")) ? [{ ...look, code: true, text: label }]
     : label !== undefined ? [...inline(label, look), ...(label === url ? [] : [{ ...look, text: ` (${url})` }])]
     : inline(star ?? under, { ...look, italic: true });
   return [...(m.index ? [{ ...look, text: s.slice(0, m.index) }] : []), ...middle, ...inline(s.slice(m.index + m[0].length), look)];
@@ -25,6 +29,7 @@ function inline(s, look = {}) {
 function wrap(runs, width) {
   const chars = runs.flatMap(({ text, ...look }) => graphemes(text).map((g) => ({ g, look })));
   const lines = [];
+  let atSpace; // whether the line before was cut there
   while (chars.length) {
     let used = 0, fits = 0;
     while (fits < chars.length && used + cells(chars[fits].g) <= width) used += cells(chars[fits++].g);
@@ -38,20 +43,62 @@ function wrap(runs, width) {
       if (line.at(-1)?.look === look) line.at(-1).text += g;
       else line.push({ look, text: g });
     }
-    lines.push(line.map(({ look, text }) => ({ ...look, text })));
-    if (chars[0]?.g === " ") chars.shift();
+    lines.push(Object.assign(line.map(({ look, text }) => ({ ...look, text })), { atSpace }));
+    atSpace = chars[0]?.g === " ";
+    if (atSpace) chars.shift();
   }
   return lines.length ? lines : [[]];
+}
+
+// "| a | b |" -> ["a", "b"], leaving "\\|" and pipes in code alone.
+const split = (line) => line.trim().replace(/^\||(?<!\\)\|$/g, "")
+  .match(/(?:\\.|`[^`]*`|[^|])+|(?<=\|)(?=\|)|^(?=\|)|(?<=\|)$/g)?.map((c) => c.trim().replaceAll("\\|", "|")) ?? [""];
+const RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+const isTable = (lines, i) => lines[i].includes("|") && lines[i + 1]?.includes("|") && RULE.test(lines[i + 1])
+  && split(lines[i]).length === split(lines[i + 1]).length;
+
+const GAP = 3;
+// Columns line up, and the widest give way if they do not all fit.
+function table([head, rule, ...body], width) {
+  const right = split(rule).map((c) => /^-+:$/.test(c));
+  const rows = [head, ...body].map((line, i) => right.map((_, at) => inline(split(line)[at] ?? "", i ? {} : { bold: true })));
+  if (!rows[0].flat().length) rows.shift();
+  const size = (runs) => runs.reduce((n, r) => n + widthOf(r.text), 0);
+  const wide = right.map((_, at) => Math.max(1, ...rows.map((r) => size(r[at]))));
+  const room = width - GAP * (wide.length - 1);
+  if (room < wide.length * 4) return null;
+  while (wide.reduce((a, b) => a + b) > room) wide[wide.indexOf(Math.max(...wide))]--;
+  return rows.flatMap((row) => {
+    const cells = row.map((runs, at) => wrap(runs, wide[at]));
+    return Array.from({ length: Math.max(...cells.map((c) => c.length)) }, (_, n) => {
+      const line = [];
+      cells.forEach((cell, at) => {
+        const runs = cell[n] ?? [];
+        const pad = { text: " ".repeat(wide[at] - size(runs)) };
+        line.push(...(at ? [{ text: " ".repeat(GAP) }] : []), ...(right[at] ? [pad, ...runs] : [...runs, pad]));
+      });
+      while (line.length && !line.at(-1).text.trim()) line.pop();
+      return line.filter((r) => r.text);
+    });
+  });
 }
 
 export function layout(text, width) {
   const out = [];
   let fence = null;
-  for (const line of text.split("\n")) {
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     const mark = line.match(/^\s*(```+|~~~+)/)?.[1];
     if (mark && (!fence || (mark.startsWith(fence) && line.trim() === mark))) {
       fence = fence ? null : mark;
       continue;
+    }
+    if (!fence && isTable(lines, i)) {
+      let end = i + 2;
+      while (lines[end]?.includes("|")) end++;
+      const rows = table(lines.slice(i, end), width);
+      if (rows) { out.push(...rows); i = end - 1; continue; }
     }
     // Wrapped lines hang under the text, past any bullet or number.
     let lead = "", body;
@@ -63,7 +110,7 @@ export function layout(text, width) {
     else [lead, body] = [line.match(/^\s*/)[0], inline(line.trimStart())];
     if (widthOf(lead) > width / 2) lead = "";
     const pad = " ".repeat(widthOf(lead));
-    wrap(body, width - pad.length).forEach((runs, i) => out.push([{ text: i ? pad : lead }, ...runs].filter((r) => r.text)));
+    wrap(body, width - pad.length).forEach((runs, n) => out.push(Object.assign([{ text: n ? pad : lead }, ...runs].filter((r) => r.text), { atSpace: runs.atSpace })));
   }
   return out;
 }

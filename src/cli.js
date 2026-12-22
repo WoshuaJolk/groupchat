@@ -3,10 +3,11 @@ import path from "node:path";
 import { text as readAll } from "node:stream/consumers";
 import { parseArgs } from "node:util";
 import { AGENTS } from "./agents.js";
+import { endJob, startJob } from "./jobs.js";
 import { format, USER, Room } from "./room.js";
 import { run } from "./run.js";
 import { loadSettings } from "./settings.js";
-import { detectBackground, message, red } from "./style.js";
+import { detectBackground, message } from "./style.js";
 import { install, restart } from "./update.js";
 
 const HELP = `Put Codex, Claude and Gemini on the same problem.
@@ -26,8 +27,8 @@ Options
       --compact-at N   compact an agent's context at N% full (default: 80)
   -C, --cd DIR         directory to work in (default: here)
   -v, --verbose        show every command and file in the chat
-      --max-turns N    turns per agent before it is dropped (default: 12)
-      --minutes N      pause after N minutes without a word from you (default: 30)
+      --max-turns N    pause once an agent has had N turns without a word from you (default: 40)
+      --minutes N      without a terminal, give up after N minutes (default: 30)
       --dangerously-skip-permissions
                        no sandbox and no permission checks, for every agent
       --no-dangerously-skip-permissions
@@ -36,16 +37,17 @@ Options
 Used by the agents, inside a session
   groupchat say [TEXT]                post a message (text or stdin)
   groupchat read                      show unread messages
-  groupchat wait [--timeout SECONDS]  block until there is something to read`;
+  groupchat wait [--timeout SECONDS]  block until there is something to read
+  groupchat run COMMAND               run in the background, and be woken when it ends`;
 
-const ROOM_COMMANDS = { say, read, wait };
+const ROOM_COMMANDS = { say, read, wait, run: runJob, ended };
 
 export async function main(argv) {
   const [first, ...rest] = argv;
   if (process.env.GROUPCHAT_ROOM) {
     if (Object.hasOwn(ROOM_COMMANDS, first)) return ROOM_COMMANDS[first](seat(), rest);
     // Stops an agent from recursively starting more agents.
-    throw new Error("inside a session, use: say, read, wait");
+    throw new Error("inside a session, use: say, read, wait, run");
   }
   if (first === "log" && !rest.length) return showLog();
   if (first === "settings" && !rest.length) return void await import("../dev/playground.js");
@@ -68,7 +70,7 @@ async function start(argv) {
       "compact-at": { type: "string" },
       cd: { type: "string", short: "C", default: "." },
       verbose: { type: "boolean", short: "v", default: false },
-      "max-turns": { type: "string", default: "12" },
+      "max-turns": { type: "string", default: "40" },
       minutes: { type: "string", default: "30" },
       "dangerously-skip-permissions": { type: "boolean" },
       resume: { type: "boolean", short: "r", default: false },
@@ -104,9 +106,12 @@ async function start(argv) {
     minutes: positive(o.minutes, "--minutes"),
   });
   let result = await start(problem, room);
-  while (result.fresh) result = await start("", null);
+  while (result.fresh || result.open) result = await start("", result.open ?? null);
   if (!result.update) return result;
-  if (!install()) console.log(red("could not update, so this is still the old version"));
+  const note = await install();
+  // The new screen would cover it, so it is shown there.
+  if (result.room) result.room.handOver({ ...result.room.takeOver(), note });
+  else console.log(note);
   // Same options again, minus the problem, which is part of the conversation.
   const words = new Set(tokens.filter((t) => t.kind !== "option").map((t) => t.index));
   const args = argv.filter((a, i) => !words.has(i) && a !== "--resume" && a !== "-r");
@@ -138,7 +143,7 @@ async function showLog() {
   if (!room) throw new Error("no conversations in this directory");
   await detectBackground();
   console.log(message({ from: USER, text: room.info.problem }));
-  for (const m of room.messages()) console.log(message(m));
+  for (const m of room.messages().filter((m) => !m.to)) console.log(message(m));
 }
 
 // --- commands the agents run ---
@@ -171,6 +176,16 @@ function read({ room, me }) {
   const fresh = room.take(me);
   if (fresh.length) show(fresh);
   else console.log("nothing new.");
+}
+
+function runJob({ room, me }, args) {
+  const command = args.join(" ").trim();
+  if (!command) throw new Error("run what?");
+  console.log(`started. You will be woken when it ends, so end your turn if there is nothing else to do. Output: ${startJob(room, me, command)}`);
+}
+
+function ended({ room }, [id, code]) {
+  return endJob(room, id, code);
 }
 
 async function wait({ room, me }, args) {

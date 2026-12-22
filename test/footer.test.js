@@ -46,10 +46,10 @@ test("the typing dots hop in turn, within the header's bubble", () => {
   }
 });
 
-test("everyone at work gets dots, and only the latest action shows, on the right", () => {
+test("dots, work and jobs are told apart without moving each other, and only the latest action shows, on the right", () => {
   assert.equal(working([], 0, 80), "");
   const seats = [{ name: "claude", doing: { text: "$ npm test -- auth", at: 2 } }, { name: "gemini", doing: { text: "read a.js", at: 1 } }];
-  const dots = "❋ ⠶ ⠶ ⠛    ◆ ⠛ ⠶ ⠶";
+  const dots = "❋ ⠶ ⠶ ⠛     ◆ ⠛ ⠶ ⠶";
   assert.equal(working(seats, 2, 80, 9), dots + "❋ $ npm test -- auth".padStart(80 - dots.length));
   seats[1].doing.at = 3;
   assert.equal(working(seats, 2, 80, 9), dots + "◆ read a.js".padStart(80 - dots.length));
@@ -57,4 +57,11 @@ test("everyone at work gets dots, and only the latest action shows, on the right
   seats[1].doing.text = "$ " + "long ".repeat(30);
   for (let width = 20; width < 120; width++) assert.ok(widthOf(working(seats, 0, width, 9)) <= width);
   assert.equal(working(seats, 2, 30, 9), dots);
+  const states = [{ name: "codex", state: "working" }, { name: "claude", state: "job", since: 0 }, { name: "gemini", state: "job", since: 0 }];
+  const at = (minutes) => working(states, 0, 80, minutes * 60_000);
+  assert.equal(at(0.9), "❂ working   ❋ job       ◆ job");
+  assert.equal(at(12.5), "❂ working   ❋ job 12m   ◆ job 12m");
+  assert.equal(at(130), "❂ working   ❋ job 2h    ◆ job 2h");
+  assert.equal(at(7000), "❂ working   ❋ job 4d    ◆ job 4d");
+  assert.equal(working(states, 0, 20), "❂ ❋ ◆");
 });

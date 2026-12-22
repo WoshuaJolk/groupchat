@@ -5,14 +5,10 @@
 // `compact` is { percent, window }: how full the context may get, and its size.
 import { toolKind } from "./activity.js";
 
-// Codex may write in the project folder and open local previews, but not reach
-// the internet.
+// Codex may write in the project folder only, and use the internet like the others.
 const CODEX_SANDBOX = [
-  'default_permissions="groupchat"',
-  'permissions.groupchat.extends=":workspace"',
-  "permissions.groupchat.network.enabled=true",
-  'permissions.groupchat.network.domains={"localhost"="allow","127.0.0.1"="allow"}',
-  "features.network_proxy=true", // without it, the list of domains is not enforced
+  'sandbox_mode="workspace-write"',
+  "sandbox_workspace_write.network_access=true",
 ].flatMap((setting) => ["-c", setting]);
 
 export const AGENTS = {
@@ -44,9 +40,10 @@ export const AGENTS = {
 
   claude: {
     bin: "claude",
+    live: true, // takes messages while a background job runs
     color: 33,
     command({ prompt, session, skipPermissions, model, effort, compact }) {
-      const args = ["-p", "--output-format", "stream-json", "--verbose"];
+      const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"];
       args.push("--permission-mode", skipPermissions ? "bypassPermissions" : "auto");
       if (model) args.push("--model", model);
       if (effort) args.push("--effort", effort);
@@ -57,11 +54,15 @@ export const AGENTS = {
       }
       if (session) args.push("--resume", session);
       args.push("--allowedTools", "Bash(groupchat:*)");
-      return { args, stdin: prompt };
+      return { args, stdin: this.message(prompt) };
     },
+    message: (prompt) => JSON.stringify({ type: "user", message: { role: "user", content: prompt } }),
     parse(e) {
       const out = {};
       if (e.session_id) out.session = e.session_id;
+      if (e.subtype === "background_tasks_changed") out.jobs = e.tasks.length;
+      if (e.type === "result") out.resting = true;
+      if (e.type === "assistant") out.resting = false;
       if (e.type === "assistant") {
         const tools = (e.message?.content ?? []).filter((c) => c.type === "tool_use");
         if (tools.length) {

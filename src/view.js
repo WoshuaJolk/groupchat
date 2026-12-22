@@ -1,6 +1,7 @@
 // The conversation as rows of the screen, how far up it is scrolled, and what
 // is selected in it. It stays on the latest message unless scrolled away.
-import { pick, wrapRows } from "./width.js";
+import { highlight } from "./style.js";
+import { joint, pick, wrapRows } from "./width.js";
 
 const MAX_HISTORY = 5000;
 
@@ -18,13 +19,19 @@ export function createView() {
     if (entry.columns !== columns) Object.assign(entry, { columns, rows: wrapRows(entry.text, columns) });
     return entry.rows;
   };
+  // Where the words start: past the icon or margin, and past the indent if the
+  // row only goes on from the one before.
+  const margin = (row) => {
+    const plain = row.replace(/\x1b\[[0-9;]*m/g, "");
+    return joint(row) === "\n" ? plain.match(/^[^\w\n] /)?.[0].length ?? 0 : plain.match(/^ */)[0].length;
+  };
   // The selected cells of a row, if any, as [from, to].
   const selected = (row) => {
     if (!selection?.to) return null;
     const { from, to } = selection;
     const [a, b] = from.row < to.row || (from.row === to.row && from.col <= to.col) ? [from, to] : [to, from];
     if (row < a.row || row > b.row) return null;
-    return [row === a.row ? a.col : 0, row === b.row ? b.col + 1 : Infinity];
+    return [Math.max(margin(rows[row]), row === a.row ? a.col : 0), row === b.row ? b.col + 1 : Infinity];
   };
 
   return {
@@ -47,7 +54,7 @@ export function createView() {
       top = most - up;
       return rows.slice(top, top + height).map((row, i) => {
         const range = selected(top + i);
-        return range ? pick(row, ...range).row : row;
+        return range ? pick(row, ...range, highlight()).row : row;
       });
     },
     all: (columns) => printed.flatMap((entry) => rowsFor(entry, columns)),
@@ -60,8 +67,12 @@ export function createView() {
     unselect() { selection = null; },
     get selection() {
       if (!selection?.to) return "";
-      return rows.map((row, i) => { const range = selected(i); return range && pick(row, ...range).text.trimEnd(); })
-        .filter((text) => text !== null).join("\n");
+      let text = null;
+      rows.forEach((row, i) => {
+        const range = selected(i);
+        if (range) text = (text === null ? "" : text + joint(row)) + pick(row, ...range).text.trimEnd();
+      });
+      return text;
     },
   };
 }

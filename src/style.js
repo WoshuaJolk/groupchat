@@ -5,8 +5,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import { layout } from "./markdown.js";
-import { title } from "./room.js";
-import { graphemes, widthOf } from "./width.js";
+import { mention, title } from "./room.js";
+import { goesOn, graphemes, widthOf } from "./width.js";
 
 const THEME_FILE = new URL("./theme.json", import.meta.url);
 export const theme = JSON.parse(fs.readFileSync(THEME_FILE, "utf8"));
@@ -25,19 +25,38 @@ const fg = ([r, g, b]) => {
   return `38;5;${16 + 36 * step(r) + 6 * step(g) + step(b)}`;
 };
 
-
 export const dim = (s) => sgr(2, s);
 export const bold = (s) => sgr(1, s);
 export const red = (s) => sgr(31, s);
 export const command = (s) => sgr(fg([90, 169, 255]), s);
 
+// A label in the middle of a row, on a background of its own.
+export const pill = (text, width) => {
+  const label = ` ${text} `;
+  return " ".repeat(Math.max(0, Math.floor((width - widthOf(label)) / 2))) + sgr(`1;${fg(base)};${behind()}`, label);
+};
+const behind = () => fg(blend(base, base.map((v) => 255 - v), 0.68)).replace("38", "48");
+// What goes before and after selected text.
+export const highlight = () => [`\x1b[${behind()}m`, "\x1b[49m"];
+
 // Agent text goes to a real terminal, so drop control characters.
 export const clean = (s) => s.replace(/\t/g, "  ").replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, "");
 
 export function icon(who) {
-  const { icon: glyph, color } = theme[who];
-  return sgr(color ? `1;${fg(rgb(color))}` : "1", glyph);
+  return lit(who, theme[who].icon);
 }
+
+// Mentions stand out: in the composer, in the colour of whoever is called on.
+// `rest` is for the text around them.
+const MENTION = mention("codex|claude|gemini|all");
+export const mentions = (text, rest = (s) => s, paint = inOwnColor) =>
+  text.split(MENTION).map((s, i) => (i % 2 ? paint(s) : s && rest(s))).join("");
+// "@all" has a letter in each one's colour.
+const inOwnColor = (s) => (/^@all$/i.test(s) ? lit("codex", s.slice(0, 2)) + lit("claude", s[2]) + lit("gemini", s[3]) : lit(s.slice(1).toLowerCase(), s));
+const lit = (who, s) => {
+  const { color } = theme[who];
+  return sgr(color ? `1;${fg(rgb(color))}` : "1", s);
+};
 
 // Code is a brighter shade of the agent's colour. One without a colour is as
 // bright as it gets, so its code is grey instead.
@@ -45,8 +64,11 @@ const GREY = [128, 128, 128];
 function draw(who, { text, bold, italic, code }) {
   const { color } = theme[who];
   const shade = color ? fg(blend(base, rgb(color), theme.strength * (code ? 0.5 : 1))) : code && fg(blend(base, GREY, 0.75));
-  const codes = [bold && "1", italic && "3", shade].filter(Boolean).join(";");
-  return codes ? sgr(codes, text) : text;
+  const paint = (bold) => (s) => {
+    const codes = [bold && "1", italic && "3", shade].filter(Boolean).join(";");
+    return codes ? sgr(codes, s) : s;
+  };
+  return code ? paint(bold)(text) : mentions(text, paint(bold), paint(true));
 }
 
 const columns = () => Math.max(40, Math.min(process.stdout.columns || 100, 100));
@@ -55,7 +77,7 @@ export function message(m) {
   const text = clean(m.text);
   // Piped output keeps its markdown, as there are no styles to show it with.
   const lines = enabled ? layout(text, columns() - 2) : text.split("\n").map((l) => [{ text: l }]);
-  return "\n" + lines.map((runs, i) => (i ? "  " : `${icon(m.from)} `) + runs.map((r) => draw(m.from, r)).join("")).join("\n");
+  return "\n" + lines.map((runs, i) => (i ? `${runs.atSpace === undefined ? "" : goesOn(runs.atSpace)}  ` : `${icon(m.from)} `) + runs.map((r) => draw(m.from, r)).join("")).join("\n");
 }
 
 export function activity(who, text) {
@@ -118,15 +140,26 @@ export function typing({ names, status, frame = -1 }) {
 }
 export const TYPING_FRAMES = 8; // longer than the agents, for a pause between waves
 
-// Who is working right now, as in a group chat: an icon and hopping dots each,
-// a little out of step. The latest thing any of them did goes on the right, so
-// that it never moves the dots, and goes away after a while.
+const lasting = (ms) => {
+  const minutes = Math.floor(ms / 60_000);
+  return minutes < 1 ? "" : minutes < 100 ? `${minutes}m` : minutes < 6000 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
+};
+
+// Who is active, as in a group chat. Hopping dots, each a little out of step, are
+// for those about to reply; it says so if they are at work, or only have
+// a background job going, and for how long. All are as wide, so that nobody moves the others.
+// The latest thing any of them did goes on the right, and away after a while.
 const LINGER_MS = 5000;
+const STATE_WIDTH = 7;
 export function working(seats, frame, width, now = Date.now()) {
-  const dots = seats.map(({ name }, i) => {
+  const states = seats.map(({ name, state, since }, i) => {
+    if (state === "job") return [name, dim(`job ${lasting(now - since)}`.trim())];
+    if (state === "working") return [name, dim("working")];
     const up = (frame + TYPING_FRAMES - i * 2) % TYPING_FRAMES;
-    return `${icon(name)} ${[0, 1, 2].map((dot) => draw(name, { text: dot === up ? "⠛" : "⠶" })).join(" ")}`;
-  }).join("    ");
+    return [name, [0, 1, 2].map((dot) => draw(name, { text: dot === up ? "⠛" : "⠶" })).join(" ")];
+  }).map(([name, text]) => `${icon(name)} ${text}${" ".repeat(Math.max(0, STATE_WIDTH - widthOf(text)))}`);
+  const dots = states.join("   ").trimEnd();
+  if (widthOf(dots) > width) return seats.map(({ name }) => icon(name)).join(" ");
   const latest = seats.filter((s) => s.doing && now - s.doing.at < LINGER_MS).sort((a, b) => b.doing.at - a.doing.at)[0];
   const room = Math.min(40, width - widthOf(dots) - 4);
   if (!latest || room < 12) return dots;

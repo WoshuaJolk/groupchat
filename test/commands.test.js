@@ -1,13 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commandRows, isCommand, matching } from "../src/commands.js";
+import { chatRows, commandRows, isCommand, matching } from "../src/commands.js";
 
 test("commands are recognised, and the ones that fit are listed", () => {
   assert.deepEqual(["/update", "/STOP ", "/up", "/update now", "update", "/usr/bin"].map(isCommand), [true, true, false, false, false, false]);
-  assert.deepEqual(matching("/"), ["/update", "/new", "/stop", "/quit"]);
+  assert.deepEqual(matching("/"), ["/update", "/new", "/resume", "/copy", "/stop", "/quit"]);
   assert.deepEqual(matching("/u"), ["/update"]);
   assert.deepEqual([matching(""), matching("/usr/bin"), matching("what about /u")], [[], [], []]);
   assert.deepEqual(commandRows("/s", 0), ["  /stop     stop everyone"]);
-  assert.equal(commandRows("/", 1).length, 4);
+  assert.equal(commandRows("/", 1).length, 6);
   assert.deepEqual(commandRows("hello", 0), []);
+});
+
+test("older chats are listed with when they were used, scrolled to the one picked", () => {
+  const now = Date.UTC(2026, 11, 21);
+  const chat = (minutes, text) => ({ at: now - minutes * 60_000, text });
+  assert.deepEqual(chatRows([chat(0, "fix it\nplease"), chat(90, "a very long question indeed")], 0, 30, now),
+    ["  just now  fix it", "  1h ago    a very long que…"]);
+  const many = Array.from({ length: 20 }, (_, i) => chat(1440 * i, `chat ${i}`));
+  const rows = chatRows(many, 15, 60, now);
+  assert.equal(rows.length, 8);
+  assert.ok(rows.some((r) => r.endsWith("chat 15")));
+  assert.match(chatRows(many, 19, 60, now).at(-1), /19d ago +chat 19/);
 });

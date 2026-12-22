@@ -34,3 +34,12 @@ test("no line is too wide and no text is lost", () => {
     assert.equal(lines.join("").replace(/[\s•]/g, ""), s.replace(/[\s*`-]/g, ""));
   }
 });
+
+test("tables line up, wrap to fit, and need a rule under the first row", () => {
+  assert.deepEqual(plain("So far:\n  | | n |\n  |---|---:|\n  | **Galaxies** | 7 |\n  | Blank `a|b` sky | 18 |\nend"), ["So far:", "                 n", "Galaxies         7", "Blank a|b sky   18", "end"]);
+  assert.deepEqual(plain("| a | b |\n|:--|---|\n| one | |\n| | x \\| y |"), ["a     b", "one", "      x | y"]);
+  assert.deepEqual(having("| a | b |\n|--|--|\n| c | d |", "bold"), ["a", "b"]);
+  assert.deepEqual(plain("| k | v |\n|--|--|\n| x | one two three four |", 14), ["k   v", "x   one two", "    three four"]);
+  for (const s of ["a | b\nc | d", "x || y", "```\n| a |\n|---|\n```".slice(4, 9)]) assert.deepEqual(plain(s), s.split("\n"));
+  for (let w = 10; w < 60; w++) for (const l of plain("| name | 日本語日本語 |\n|--|--|\n| a long cell here | `averyveryverylongword` and more |", w)) assert.ok(w < 12 || widthOf(l) <= w, `${w}: ${l}`);
+});
