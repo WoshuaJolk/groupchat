@@ -69,7 +69,9 @@ export const AGENTS = {
         args.push("--autocompact", String(Math.max(100_000, Math.min(window, compact.window))));
       }
       if (session) args.push("--resume", session);
-      args.push("--mcp-config", browserConfig(browser), "--allowedTools", "Bash(groupchat:*)", `mcp__${BROWSER}`);
+      // Background jobs go through the normal Bash permission checks.
+      args.push("--mcp-config", browserConfig(browser), "--allowedTools",
+        "Bash(groupchat say *)", "Bash(groupchat read)", "Bash(groupchat wait *)", `mcp__${BROWSER}`);
       return { args, stdin: this.message(prompt) };
     },
     message: (prompt) => JSON.stringify({ type: "user", message: { role: "user", content: prompt } }),
