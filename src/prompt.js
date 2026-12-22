@@ -14,4 +14,6 @@ ${format({ from: USER, name, text: problem })}`;
 
 export const wake = (messages) => messages.map(format).join("\n\n");
 
+export const YOUR_BROWSER = "Your browser is now the user's own Chrome, signed in as them. You only see the tabs you open; close them when done. Don't send, post, buy or change anything on their accounts unless they asked for it.";
+
 export const UNHEARD = "Nobody has answered the user yet. Replies only reach the chat through `groupchat say`.";

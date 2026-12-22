@@ -38,10 +38,16 @@ export function jobs(room, who) {
 }
 
 export function killJobs(room, who) {
-  for (const { file, pid, at } of jobs(room, who)) {
+  const own = jobs(room, who).filter(({ file, pid, at }) => {
     fs.rmSync(file, { force: true });
     // Make sure that the process id has not been used again since.
     const started = Date.parse(spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } }).stdout);
-    if (Math.abs(started - at) < 5000) try { process.kill(-pid, "SIGTERM"); } catch { /* already gone */ }
-  }
+    return Math.abs(started - at) < 5000;
+  });
+  const kill = () => { for (const { pid } of own) try { process.kill(-pid, "SIGTERM"); } catch { /* already gone */ } };
+  kill();
+  if (!own.length) return;
+  // One that had only just begun may have been starting its command.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
+  kill();
 }

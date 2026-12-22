@@ -136,7 +136,10 @@ test("every agent gets a clean browser, and codex no control of the user's apps"
   session(cwd, "ok", "--yolo");
   assert.match(argsOf(cwd, "codex"), /plugins\.unified-computer-use@openai-bundled\.enabled=false.*mcp_servers\.groupchat_browser\.args=.*--isolated/);
   assert.match(argsOf(cwd, "claude"), /--mcp-config \S+mcp_config\.json/);
-  assert.match(argsOf(cwd, "gemini"), /--add-dir \S+browser/);
+  assert.match(argsOf(cwd, "gemini"), /--add-dir \S+browser /);
+  sessionWith(settingsWith({ browser: "yours" }), cwd, "ok");
+  assert.match(argsOf(cwd, "codex"), /bridge\.js.*"codex".*--autoConnect/);
+  for (const who of ["claude", "gemini"]) assert.match(argsOf(cwd, who), new RegExp(`browser-${who}`));
 });
 
 test("a missing CLI is noted and the others carry on", () => {
@@ -265,6 +268,7 @@ test("jobs can be stopped, all of them or one agent's", async () => {
   killJobs(room, a.who);
   assert.deepEqual(jobs(room).map((j) => j.who), [b.who]);
   killJobs(room);
-  await new Promise((r) => setTimeout(r, 300));
-  for (const { pid } of [a, b]) assert.throws(() => process.kill(-pid, 0));
+  const gone = ({ pid }) => { try { process.kill(-pid, 0); return false; } catch { return true; } };
+  for (let i = 0; i < 50 && ![a, b].every(gone); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.ok([a, b].every(gone));
 });

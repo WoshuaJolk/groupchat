@@ -1,7 +1,8 @@
 // Personal settings, kept outside the repo: a model and thinking effort per agent
 // (absent means the defaults below), plus some shared by all of them: whether to
 // skip permission checks, how full a context window gets before it is compacted,
-// in percent, what the agents call the user ("" for just "user"), and which
+// in percent, whether agents use a "separate" browser or the user's own
+// ("yours"), what the agents call the user ("" for just "user"), and which
 // agents were disconnected ("off").
 import fs from "node:fs";
 import os from "node:os";
@@ -24,7 +25,7 @@ export function loadSettings() {
   // Only an explicit true turns the safety checks off.
   const compactAt = saved.compactAt >= 10 && saved.compactAt <= 95 ? saved.compactAt : DEFAULT_COMPACT;
   const name = typeof saved.name === "string" ? saved.name.trim() : "";
-  return { skipPermissions: saved.skipPermissions === true, compactAt, name, off: Array.isArray(saved.off) ? saved.off : [], models: { ...saved.models }, efforts: { ...saved.efforts } };
+  return { skipPermissions: saved.skipPermissions === true, browser: saved.browser === "yours" ? "yours" : "separate", compactAt, name, off: Array.isArray(saved.off) ? saved.off : [], models: { ...saved.models }, efforts: { ...saved.efforts } };
 }
 
 export function saveSettings(settings) {

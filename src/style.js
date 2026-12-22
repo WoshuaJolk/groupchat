@@ -88,9 +88,10 @@ export function activity(who, text) {
 
 // Everything at a glance, on one line under the composer. The agents are grey
 // until one is selected, which lights it up. Details drop off as the terminal
-// narrows; the agents and the skipped-permissions warning always stay.
-export function footer({ names, agents, status = {}, folder, skipPermissions, selected, picking, hint, notice }, width) {
+// narrows; the agents and the warnings stay for as long as they fit.
+export function footer({ names, agents, status = {}, folder, skipPermissions, browser, selected, picking, hint, notice }, width) {
   const glyph = (name) => theme[name]?.icon ?? SHARED_ICON;
+  const warnings = [skipPermissions && "skip-permissions", browser === "yours" && "your browser"].filter(Boolean).map((w) => red(w));
   const lit = (name) => (!theme[name] ? bold(SHARED_ICON) : (status[name] ?? "on") === "on" ? icon(name) : dim(glyph(name)));
 
   // level 2: model and quota, 1: quota only, 0: just icons
@@ -113,11 +114,11 @@ export function footer({ names, agents, status = {}, folder, skipPermissions, se
     : [2, 1, 0].flatMap((level) => facts.map((f) => [level, f]));
   for (const [level, shown] of attempts) {
     const left = selected ? menu(level) : resting(level);
-    const right = [...(skipPermissions ? [red("skip-permissions")] : []), ...shown.map((s) => s.replace(/^(\/\w+)?(.*)$/, (_, c, rest) => (c ? command(c) : "") + dim(rest)))].join(dim(" · "));
+    const right = [...warnings, ...shown.map((s) => s.replace(/^(\/\w+)?(.*)$/, (_, c, rest) => (c ? command(c) : "") + dim(rest)))].join(dim(" · "));
     const space = width - widthOf(left) - widthOf(right);
     if (space >= (right ? 2 : 0)) return left + " ".repeat(right ? space : 0) + right;
   }
-  return names.map((name) => (name === selected ? lit(name) : dim(glyph(name)))).join(" ") + (skipPermissions ? red(" skip-permissions") : "");
+  return [...names.map((name) => (name === selected ? lit(name) : dim(glyph(name)))), ...warnings.slice(0, 1)].join(" ");
 }
 
 export const legend = (names, agents = {}) =>

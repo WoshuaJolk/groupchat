@@ -105,7 +105,7 @@ async function start(argv) {
   const efforts = { ...settings.efforts, ...perAgent(o.effort, "--effort") };
   const compactAt = Number(o["compact-at"] ?? settings.compactAt);
   if (!(compactAt >= 10 && compactAt <= 95)) throw new Error("--compact-at wants a number from 10 to 95");
-  const choices = { models, efforts, compactAt, skipPermissions: o.yolo ?? o["dangerously-skip-permissions"] ?? settings.skipPermissions, name: settings.name, off: o.agents ? [] : settings.off };
+  const choices = { models, efforts, compactAt, skipPermissions: o.yolo ?? o["dangerously-skip-permissions"] ?? settings.skipPermissions, browser: settings.browser, name: settings.name, off: o.agents ? [] : settings.off };
   const start = (problem, room) => run({
     problem, room, names, cwd, choices, verbose: o.verbose,
     maxTurns: positive(o["max-turns"], "--max-turns"),

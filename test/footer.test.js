@@ -10,11 +10,12 @@ const info = {
 
 test("the footer shows everything when there is room", () => {
   const line = footer(info, 130);
+  assert.match(footer({ ...info, browser: "yours" }, 130), /skip-permissions · your browser · my-project/);
   for (const part of ["some-long-model-name high 18%", "95%", "skip-permissions", "my-project"]) assert.ok(line.includes(part), part);
 });
 
 test("the footer always fits, and never drops the skipped-permissions warning", () => {
-  for (const extra of [{}, { selected: "claude", picking: true, hint: "←→ choose  ↓ edit  ↑ back" }, { selected: "all", hint: "x" }]) {
+  for (const extra of [{}, { selected: "claude", picking: true, hint: "←→ choose  ↓ edit  ↑ back" }, { selected: "all", hint: "x" }, { browser: "yours" }]) {
     for (let width = 24; width <= 120; width++) {
       const line = footer({ ...info, ...extra }, width);
       assert.ok(widthOf(line) <= width, `${width}: ${line}`);

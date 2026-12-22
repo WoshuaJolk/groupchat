@@ -84,18 +84,21 @@ test("settings show while picking, and enter or down moves into them", () => {
 
 test("auto-compact and skipping permissions are shared by every agent", () => {
   const { menu, choices, saved } = setup();
-  press(menu, "left", "down", "right", "down", "right");
+  press(menu, "left", "down", "right", "down", "right", "down", "right");
   assert.equal(menu.selected, "all");
-  assert.deepEqual([choices.compactAt, choices.skipPermissions], [90, true]);
-  assert.deepEqual(saved, [["compactAt", 90], ["skipPermissions", true]]);
+  assert.deepEqual([choices.compactAt, choices.skipPermissions, choices.browser], [90, true, "yours"]);
+  assert.deepEqual(saved, [["compactAt", 90], ["skipPermissions", true], ["browser", "yours"]]);
+  assert.match(menu.lines()[2], /browser.*‹ yours ›/);
+  press(menu, "left", "up");
+  assert.match(menu.lines()[2], /separate  no logins/);
   assert.match(menu.lines()[1], /dangerously-skip-permissions.*‹ on ›/);
 });
 
 test("a name is typed in place, and an agent's own name is refused", () => {
   const { menu, choices, saved } = setup();
   const type = (text) => [...text].forEach((c) => assert.equal(menu.key({ name: c === " " ? "space" : c.toLowerCase(), sequence: c }), true));
-  press(menu, "left", "down", "down", "down", "down");
-  assert.match(menu.lines()[2], /‹ user ›/);
+  press(menu, "left", "down", "down", "down", "down", "down");
+  assert.match(menu.lines()[3], /‹ user ›/);
   type("Sam [Q]x");
   press(menu, "backspace", "left");
   assert.equal(choices.name, "Sam Q");
@@ -105,7 +108,7 @@ test("a name is typed in place, and an agent's own name is refused", () => {
   menu.key({ name: "u", ctrl: true });
   assert.equal(userName(choices), undefined);
   type("claude");
-  assert.match(menu.lines()[2], /taken/);
+  assert.match(menu.lines()[3], /taken/);
   assert.equal(userName(choices), undefined);
   press(menu, "return");
   assert.equal(menu.open, false);

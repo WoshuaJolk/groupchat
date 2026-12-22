@@ -4,16 +4,17 @@
 import { installCommand } from "./connect.js";
 import { COMPACT_STEPS, defaultModel, nameTaken, resolve, step } from "./settings.js";
 import { bold, clean, dim } from "./style.js";
+import { chromeListens } from "./browser.js";
 import { describeContext, describeQuota } from "./usage.js";
 import { graphemes } from "./width.js";
 
 export const SHARED = "all";
-const NAME_ROW = 3; // under "all"; typed rather than chosen
+const NAME_ROW = 4; // under "all"; typed rather than chosen
 const MAX_NAME = 24;
 const DISCONNECT_ROW = 3; // under each agent
 const HEIGHT = 5; // always the same, so the composer stays put
 
-// `choices` is { models, efforts, skipPermissions, compactAt, name }; models and efforts are keyed
+// `choices` is { models, efforts, skipPermissions, browser, compactAt, name }; models and efforts are keyed
 // by agent and hold only what differs from the defaults. `catalogs` fills in as
 // each CLI lists its models. `onChange(field, value, agent?)` saves a change.
 // `status` says who is "on"; the rest can only be connected.
@@ -41,8 +42,9 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
   const change = (by) => {
     const name = items[item];
     if (name !== SHARED) return row < DISCONNECT_ROW && changeAgent(name, row === 1 ? "models" : "efforts", by);
-    const field = row === 1 ? "compactAt" : "skipPermissions";
-    choices[field] = field === "skipPermissions" ? !choices.skipPermissions : step(COMPACT_STEPS, choices.compactAt, by);
+    const field = ["compactAt", "skipPermissions", "browser"][row - 1];
+    choices[field] = field === "skipPermissions" ? !choices.skipPermissions
+      : field === "browser" ? (choices.browser === "yours" ? "separate" : "yours") : step(COMPACT_STEPS, choices.compactAt, by);
     onChange(field, choices[field]);
   };
 
@@ -80,7 +82,7 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
     }
     else if (k.name === "return" && leaving()) { row = 0; onDisconnect(items[item]); }
     else if (k.name === "return" && row === 0) row = 1;
-    else if (k.name === "down") row = away() ? Number(returning()) : Math.min(row + 1, 3);
+    else if (k.name === "down") row = away() ? Number(returning()) : Math.min(row + 1, items[item] === SHARED ? NAME_ROW : DISCONNECT_ROW);
     else if (k.name === "up" && row > 0) row--;
     else {
       open = false;
@@ -103,6 +105,7 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
       return [
         line("auto-compact", `at ${choices.compactAt}% full`, row === 1, "", 30),
         line("dangerously-skip-permissions", choices.skipPermissions ? "on" : "off", row === 2, "", 30),
+        line("browser", choices.browser === "yours" ? "yours" : "separate", row === 3, browserNote(choices.browser), 30),
         line("your name", choices.name || "user", naming(), nameTaken(choices) ? "  taken, so they will see \"user\"" : naming() ? "  Type it." : "", 30),
       ];
     }
@@ -136,6 +139,8 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
     lines,
   };
 }
+
+const browserNote = (browser) => (browser !== "yours" ? "  no logins" : chromeListens() ? "  Chrome, with your logins" : "  first turn it on at chrome://inspect/#remote-debugging");
 
 // What the bar says about each agent, once known: { text, full, quota, low }.
 // Effort is only in `full`: the bar is tight, and the menu shows it.

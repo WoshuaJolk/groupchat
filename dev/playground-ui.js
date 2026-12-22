@@ -58,7 +58,7 @@ const composer = createComposer({
   placeholder: () => "preview only, no agents here",
   footer: (width) => style.footer({
     names: AGENTS, status, agents: describeAgents(AGENTS, settings, catalogs, meters, summary, status),
-    skipPermissions: settings.skipPermissions, folder: "my-project",
+    skipPermissions: settings.skipPermissions, browser: settings.browser, folder: "my-project",
     selected: menu.selected, picking: menu.picking, hint: menu.hint,
   }, width),
   onSubmit: (text) => {

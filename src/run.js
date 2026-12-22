@@ -5,11 +5,12 @@ import { describe as describeAction, isChat } from "./activity.js";
 import { AGENTS } from "./agents.js";
 import { account, check, connect } from "./connect.js";
 import { copy } from "./input.js";
+import { browserFor, chromeAllowed, letGoOfChrome } from "./browser.js";
 import { createSetup } from "./setup.js";
 import { createComposer } from "./composer.js";
 import { jobs, killJobs } from "./jobs.js";
 import { createMenu, describeAgents } from "./menu.js";
-import { kickoff, UNHEARD, wake } from "./prompt.js";
+import { kickoff, UNHEARD, YOUR_BROWSER, wake } from "./prompt.js";
 import { callsOn, mention, USER, Room, title } from "./room.js";
 import { loadCatalogs, loadSettings, resolve, saveChoice, saveShared, userName } from "./settings.js";
 import * as style from "./style.js";
@@ -118,6 +119,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     if (!real.length) return;
     seat.busy = true;
     seat.doing = { text: describeAction(real.at(-1), cwd), at: Date.now() };
+    if (choices.browser === "yours" && real.some((a) => a.kind === "browser") && !chromeAllowed()) composer?.flash("click Allow in Chrome", 15_000);
     if (verbose) for (const a of real) out(style.activity(seat.name, describeAction(a, cwd)));
   };
 
@@ -138,6 +140,10 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     seat.error = running?.error ?? null;
     seat.turns++;
     if (seat.child) return seat.child.send(agent.message(prompt));
+    if (!running && choices.browser === "yours" && !seat.toldBrowser) {
+      seat.toldBrowser = true;
+      prompt = `${YOUR_BROWSER}\n\n${prompt}`;
+    }
     seat.jobs = running?.jobs ?? 0;
     seat.jobsSince = running?.jobsSince ?? Date.now();
     const { model, effort, window: listed } = resolve(seat.name, choices, catalogs);
@@ -199,7 +205,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
 
     const log = path.join(room.dir, `${seat.name}.log`);
     if (running) { seat.child = adopt({ ...running, log, onLine, onEnd }); return; }
-    const { args, stdin, env = {} } = agent.command({ prompt, session: seat.session, skipPermissions: choices.skipPermissions, model, effort, compact });
+    const { args, stdin, env = {} } = agent.command({ prompt, session: seat.session, skipPermissions: choices.skipPermissions, browser: browserFor(choices.browser, room, seat.name), model, effort, compact });
     seat.child = begin({
       bin: agent.bin, args, stdin, live: agent.live, log, onLine, onEnd, cwd,
       env: {
@@ -260,6 +266,10 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     meters.refresh(name, resolve(name, choices, catalogs).model, options).then(() => composer?.refresh());
   // Choices apply from an agent's next turn and are remembered for next time.
   const onChange = (field, value, name) => {
+    if (field === "browser") {
+      for (const s of seats) s.toldBrowser = false;
+      if (value !== "yours") letGoOfChrome();
+    }
     if (!name) return saveShared(field, value);
     saveChoice(field, name, value);
     if (field === "models") checkQuota(name, { force: true }); // context sizes differ
@@ -328,7 +338,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   const setup = createSetup({ names, status, onConnect, onDone: () => { composer.repaint(); setUp?.(); } });
   const describe = () => describeAgents(names, choices, catalogs, meters, summary, status);
   const footer = (width) => style.footer({
-    names, status, agents: describe(), skipPermissions: choices.skipPermissions,
+    names, status, agents: describe(), skipPermissions: choices.skipPermissions, browser: choices.browser,
     folder: path.basename(cwd), notice, selected: menu.selected, picking: menu.picking, hint: menu.hint,
   }, width);
   const greet = () => {

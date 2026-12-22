@@ -2,27 +2,25 @@
 // its JSON event stream. parse() returns { session?, actions?, error?,
 // context? }; for actions see activity.js.
 //
+// `browser` is a folder from browser.js.
 // `compact` is { percent, window }: how full the context may get, and its size.
-import fs from "node:fs";
-import path from "node:path";
 import { toolKind } from "./activity.js";
+import { BROWSER, browserConfig, browserServer } from "./browser.js";
 
-// Every agent gets a browser: Google's tools for a Chrome of its own, unseen and
-// with none of the user's logins. The folder is laid out as a plugin, which is
-// the only way to give agy a tool for one session.
-const BROWSER_DIR = path.join(import.meta.dirname, "browser");
-const BROWSER_CONFIG = path.join(BROWSER_DIR, ".agents/plugins/groupchat/mcp_config.json");
-const [[BROWSER, { command, args: browserArgs }]] = Object.entries(JSON.parse(fs.readFileSync(BROWSER_CONFIG, "utf8")).mcpServers);
 const browsing = (tool, input) => ({ kind: "browser", what: input?.url ?? tool.replace(/_/g, " ") });
 
 // Codex would otherwise control the user's own apps, and so their logins.
-const CODEX_BROWSER = [
-  ...["browser", "computer-use", "unified-computer-use"].map((name) => `plugins.${name}@openai-bundled.enabled=false`),
-  `mcp_servers.${BROWSER}.command=${JSON.stringify(command)}`,
-  `mcp_servers.${BROWSER}.args=${JSON.stringify(browserArgs)}`,
-  `mcp_servers.${BROWSER}.startup_timeout_sec=60`,
-  `mcp_servers.${BROWSER}.default_tools_approval_mode="approve"`,
-].flatMap((setting) => ["-c", setting]);
+const codexBrowser = (dir) => {
+  const { command, args } = browserServer(dir);
+  return [
+    ...["browser", "computer-use", "unified-computer-use"].map((name) => `plugins.${name}@openai-bundled.enabled=false`),
+    `mcp_servers.${BROWSER}.command=${JSON.stringify(command)}`,
+    `mcp_servers.${BROWSER}.args=${JSON.stringify(args)}`,
+    `mcp_servers.${BROWSER}.startup_timeout_sec=60`,
+    `mcp_servers.${BROWSER}.tool_timeout_sec=300`, // the user may first have to allow it
+    `mcp_servers.${BROWSER}.default_tools_approval_mode="approve"`,
+  ].flatMap((setting) => ["-c", setting]);
+};
 
 // Codex may write in the project folder only, and use the internet like the others.
 const CODEX_SANDBOX = [
@@ -34,8 +32,8 @@ export const AGENTS = {
   codex: {
     bin: "codex",
     color: 36,
-    command({ prompt, session, skipPermissions, model, effort, compact }) {
-      const args = ["exec", "--json", "--skip-git-repo-check", ...CODEX_BROWSER];
+    command({ prompt, session, skipPermissions, browser, model, effort, compact }) {
+      const args = ["exec", "--json", "--skip-git-repo-check", ...codexBrowser(browser)];
       if (skipPermissions) args.push("--dangerously-bypass-approvals-and-sandbox");
       else args.push(...CODEX_SANDBOX, "-c", 'approval_policy="never"');
       if (model) args.push("-m", model);
@@ -62,7 +60,7 @@ export const AGENTS = {
     bin: "claude",
     live: true, // takes messages while a background job runs
     color: 33,
-    command({ prompt, session, skipPermissions, model, effort, compact }) {
+    command({ prompt, session, skipPermissions, browser, model, effort, compact }) {
       const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"];
       args.push("--permission-mode", skipPermissions ? "bypassPermissions" : "auto");
       if (model) args.push("--model", model);
@@ -73,7 +71,7 @@ export const AGENTS = {
         args.push("--autocompact", String(Math.max(100_000, Math.min(window, compact.window))));
       }
       if (session) args.push("--resume", session);
-      args.push("--mcp-config", BROWSER_CONFIG, "--allowedTools", "Bash(groupchat:*)", `mcp__${BROWSER}`);
+      args.push("--mcp-config", browserConfig(browser), "--allowedTools", "Bash(groupchat:*)", `mcp__${BROWSER}`);
       return { args, stdin: this.message(prompt) };
     },
     message: (prompt) => JSON.stringify({ type: "user", message: { role: "user", content: prompt } }),
@@ -104,10 +102,10 @@ export const AGENTS = {
   gemini: {
     bin: "agy",
     color: 35,
-    command({ prompt, session, skipPermissions, model, effort, compact }) {
+    command({ prompt, session, skipPermissions, browser, model, effort, compact }) {
       // --no-server: a shared server would not carry this process's environment,
       // which is how the agent's shell knows its room and name.
-      const args = ["--no-server", "--output-format", "stream-json", "--add-dir", BROWSER_DIR];
+      const args = ["--no-server", "--output-format", "stream-json", "--add-dir", browser];
       if (skipPermissions) args.push("--dangerously-skip-permissions");
       else args.push("--mode", "auto");
       if (model) args.push("--model", model);
