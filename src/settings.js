@@ -49,8 +49,10 @@ export const saveShared = (key, value) => saveSettings({ ...loadSettings(), [key
 // first process stays while updates replace the one that it started.
 const choicesFile = () => `${settingsFile()}.update-${process.env.GROUPCHAT_CHILD ? process.ppid : process.pid}`;
 export function handOverChoices(choices) {
-  fs.mkdirSync(path.dirname(choicesFile()), { recursive: true });
-  fs.writeFileSync(choicesFile(), JSON.stringify(choices));
+  try {
+    fs.mkdirSync(path.dirname(choicesFile()), { recursive: true });
+    fs.writeFileSync(choicesFile(), JSON.stringify(choices));
+  } catch { /* nothing can be saved here, so the menu changed nothing either */ }
 }
 export function takeOverChoices() {
   try {

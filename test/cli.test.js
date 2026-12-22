@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { Room } from "../src/room.js";
+import { handOverChoices, takeOverChoices } from "../src/settings.js";
 
 const root = path.join(import.meta.dirname, "..");
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "groupchat-"));
@@ -84,4 +85,15 @@ test("settings that cannot be read are reported, and not waited on", { timeout: 
   const cwd = tmp();
   fs.writeFileSync(path.join(cwd, "settings.json"), "{oops");
   assert.deepEqual(await open(t, cwd, "settings").exit, [1, null]);
+});
+
+test("a settings folder that cannot be written to does not get in the way of an update", (t) => {
+  const was = process.env.GROUPCHAT_SETTINGS;
+  t.after(() => { if (was === undefined) delete process.env.GROUPCHAT_SETTINGS; else process.env.GROUPCHAT_SETTINGS = was; });
+  process.env.GROUPCHAT_SETTINGS = "/nonexistent/settings.json";
+  handOverChoices({ skipPermissions: false });
+  assert.deepEqual(takeOverChoices(), {});
+  process.env.GROUPCHAT_SETTINGS = path.join(tmp(), "settings.json");
+  handOverChoices({ skipPermissions: false });
+  assert.deepEqual([takeOverChoices(), takeOverChoices()], [{ skipPermissions: false }, {}]);
 });
