@@ -31,7 +31,6 @@ const CODEX_SANDBOX = [
 export const AGENTS = {
   codex: {
     bin: "codex",
-    color: 36,
     command({ prompt, session, skipPermissions, browser, model, effort, compact }) {
       const args = ["exec", "--json", "--skip-git-repo-check", ...codexBrowser(browser)];
       if (skipPermissions) args.push("--dangerously-bypass-approvals-and-sandbox");
@@ -59,7 +58,6 @@ export const AGENTS = {
   claude: {
     bin: "claude",
     live: true, // takes messages while a background job runs
-    color: 33,
     command({ prompt, session, skipPermissions, browser, model, effort, compact }) {
       const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"];
       args.push("--permission-mode", skipPermissions ? "bypassPermissions" : "auto");
@@ -101,7 +99,6 @@ export const AGENTS = {
   // Gemini models, through Google's Antigravity CLI.
   gemini: {
     bin: "agy",
-    color: 35,
     command({ prompt, session, skipPermissions, browser, model, effort, compact }) {
       // --no-server: a shared server would not carry this process's environment,
       // which is how the agent's shell knows its room and name.
