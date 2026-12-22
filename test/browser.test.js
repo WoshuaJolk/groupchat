@@ -39,7 +39,8 @@ test("agents share one connection to the user's Chrome, and keep to their own ta
     // The next turn has a new bridge, but the same tabs.
     a.child.kill();
     const again = agent("codex");
-    assert.equal(await again.use("list_pages"), `## Pages\n${mine}: https://a.example`);
+    // Whichever tab was opened last is the selected one.
+    assert.equal((await again.use("list_pages")).replace(" [selected]", ""), `## Pages\n${mine}: https://a.example`);
   } finally { owner.kill(); }
   assert.ok(await until(() => !fs.existsSync(socket) && b.child.exitCode !== null), "it all goes when the chat does");
 });
