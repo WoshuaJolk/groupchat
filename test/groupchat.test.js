@@ -73,6 +73,32 @@ test("a crashing agent leaves and the rest finish", () => {
   assert.match(r.stdout, /answer from codex/);
 });
 
+test("after the lead runs out of quota, someone else leads the next message", { timeout: 12_000 }, async (t) => {
+  const cwd = tmp();
+  const child = spawn(process.execPath, ["--import", path.join(root, "test/stubs/terminal.js"), BIN, "-a", "codex,claude", "@codex first question"], {
+    cwd, env: env({ STUB_MODE: "quota", CODEX_HOME: cwd }), stdio: ["pipe", "ignore", "inherit"],
+  });
+  const exit = once(child, "exit");
+  t.after(async () => { child.kill(); await exit; });
+  const waitForReply = async (count) => {
+    for (let i = 0; i < 100; i++) {
+      const messages = Room.latest(cwd)?.messages().map((m) => m.text) ?? [];
+      if (messages.filter((m) => m === "answer from claude").length === count) return messages;
+      await delay(50);
+    }
+    assert.fail("Claude did not reply");
+  };
+  await waitForReply(1);
+  child.stdin.write("@codex use the rest of your quota\r");
+  const afterQuota = await waitForReply(2);
+  assert.deepEqual(afterQuota.slice(-3), ["@codex use the rest of your quota", "Codex left: Usage limit reached", "answer from claude"]);
+  child.stdin.write("next question\r");
+  const afterNext = await waitForReply(3);
+  assert.equal(afterNext[afterNext.indexOf("next question") + 1], "answer from claude");
+  child.stdin.write("/quit\r");
+  assert.deepEqual(await exit, [0, null]);
+});
+
 test("agents who forget to post are reminded once", () => {
   const cwd = tmp();
   assert.equal(session(cwd, "forgetful").status, 0);

@@ -126,6 +126,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   const tell = (text) => room?.post("room", text, { kind: "system" });
   const leave = (seat, why) => {
     seat.out = failed = true;
+    if (seat === lead) lead = freshest(seats.filter(present)) ?? null;
     tell(`${title(seat.name)} left: ${why}`);
   };
 

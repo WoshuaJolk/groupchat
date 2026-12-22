@@ -78,6 +78,14 @@ const heard = async () => {
 };
 const prompt = me === "gemini" ? process.argv.at(-1) : me === "claude" ? await heard() : fs.readFileSync(0, "utf8");
 const mode = process.env.STUB_MODE;
+if (mode === "quota" && me === "codex") {
+  const quota = `${process.env.GROUPCHAT_ROOM}/quota-reached`;
+  if (prompt.includes("use the rest of your quota")) fs.writeFileSync(quota, "");
+  if (fs.existsSync(quota)) {
+    emit({ type: "turn.failed", error: { message: "Usage limit reached" } });
+    process.exit(1);
+  }
+}
 if (mode === "crash" && me === "gemini") process.exit(3);
 if (mode === "silent") process.exit(0);
 if (mode === "forgetful" && !prompt.includes("Nobody has answered")) process.exit(0);
