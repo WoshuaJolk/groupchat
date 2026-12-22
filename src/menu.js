@@ -6,7 +6,7 @@ import { COMPACT_STEPS, defaultModel, nameTaken, resolve, step } from "./setting
 import { bold, clean, dim } from "./style.js";
 import { chromeListens } from "./browser.js";
 import { describeContext, describeQuota } from "./usage.js";
-import { graphemes } from "./width.js";
+import { clip, graphemes } from "./width.js";
 
 export const SHARED = "all";
 const NAME_ROW = 4; // under "all"; typed rather than chosen
@@ -52,8 +52,9 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
   const away = () => items[item] !== SHARED && status[items[item]] !== undefined && status[items[item]] !== "on";
   // Signed in, but out of the chats: the same account or another one?
   const returning = () => away() && status[items[item]] === "disconnected";
-  const leaving = () => items[item] !== SHARED && row === DISCONNECT_ROW;
-  const naming = () => items[item] === SHARED && row === NAME_ROW;
+  const atRow = () => (away() ? (returning() ? Math.min(row, 1) : 0) : row);
+  const leaving = () => items[item] !== SHARED && atRow() === DISCONNECT_ROW;
+  const naming = () => items[item] === SHARED && atRow() === NAME_ROW;
   // Edits the name; false if the key is not one that types.
   const typeName = (k) => {
     if (k.name === "paste-start") { pasting = true; return true; }
@@ -102,24 +103,25 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
   const line = (label, value, active, note = "", width = 14) =>
     `  ${dim(label.padEnd(width))}${active ? bold(`‹ ${value} ›`) : dim(`  ${value}`)}${dim(note)}`;
 
-  const lines = () => {
+  const lines = (columns) => {
     if (!open) return [];
-    const shown = settings();
+    const shown = settings().map((l) => (columns ? clip(l, columns) : l));
     return [...shown, ...Array(HEIGHT - shown.length).fill("")];
   };
   const settings = () => {
     const name = items[item];
+    const r = atRow();
     if (name === SHARED) {
       return [
-        line("auto-compact", `at ${choices.compactAt}% full`, row === 1, "", 30),
-        line("dangerously-skip-permissions", choices.skipPermissions ? "on" : "off", row === 2, "", 30),
-        line("browser", choices.browser === "yours" ? "yours" : "separate", row === 3, browserNote(choices.browser), 30),
+        line("auto-compact", `at ${choices.compactAt}% full`, r === 1, "", 30),
+        line("dangerously-skip-permissions", choices.skipPermissions ? "on" : "off", r === 2, "", 30),
+        line("browser", choices.browser === "yours" ? "yours" : "separate", r === 3, browserNote(choices.browser), 30),
         line("your name", choices.name || "user", naming(), nameTaken(choices) ? "  taken, so they will see \"user\"" : naming() ? "  Type it." : "", 30),
       ];
     }
     const email = accounts[name] ? ` ${clean(accounts[name])}` : "";
     const action = (text, active) => `  ${active ? bold(`enter to ${text}`) : dim(text)}`;
-    if (returning()) return [action(`connect${email}`, row === 0), action("use another account", row === 1)];
+    if (returning()) return [action(`connect${email}`, r === 0), action("use another account", r === 1)];
     if (away()) return [`  ${dim(status[name] === "not installed" ? installCommand(name) : status[name])}`];
     const meter = meters.of(name);
     const about = [
@@ -129,7 +131,7 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
     if (!catalogs[name]) return [line("model", "loading…"), line("effort", ""), ...about];
     const now = resolve(name, choices, catalogs);
     const note = catalogs[name] === "failed" ? "  could not list models" : "";
-    return [line("model", now.label, row === 1, note), line("effort", now.effort ?? "not adjustable", row === 2), ...about];
+    return [line("model", now.label, r === 1, note), line("effort", now.effort ?? "not adjustable", r === 2), ...about];
   };
 
   return {
@@ -142,8 +144,8 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
     },
     get open() { return open; },
     get selected() { return open ? items[item] : null; },
-    get picking() { return open && row === 0; },
-    get hint() { return away() && row === 1 ? "enter sign in  ↑ back" : away() ? `←→ choose  enter ${status[items[item]] === "not installed" ? "install" : "connect"}  ↑ back` : leaving() ? "enter disconnect  ↑ move  esc done" : row === 0 ? "←→ choose  ↓ edit  ↑ back" : naming() ? "↑ move  esc done" : "←→ change  ↑↓ move  esc done"; },
+    get picking() { return open && atRow() === 0; },
+    get hint() { return away() && atRow() === 1 ? "enter sign in  ↑ back" : away() ? `←→ choose  enter ${status[items[item]] === "not installed" ? "install" : "connect"}  ↑ back` : leaving() ? "enter disconnect  ↑ move  esc done" : atRow() === 0 ? "←→ choose  ↓ edit  ↑ back" : naming() ? "↑ move  esc done" : "←→ change  ↑↓ move  esc done"; },
     lines,
   };
 }

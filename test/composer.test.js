@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
-import { createEditor } from "../src/composer.js";
+import { createEditor, render } from "../src/composer.js";
+import { widthOf } from "../src/width.js";
 
 const type = (ed, s) => { for (const c of s) ed.key(c, { sequence: c }); };
 const press = (ed, name, mods = {}) => ed.key(undefined, { name, ...mods });
@@ -90,9 +91,9 @@ test("moving up and down across lines keeps emoji intact and aligns by display w
   press(ed, "up");
   type(ed, "X");
   assert.equal(ed.text, "X😀abc\n1234");
-  press(ed, "down");
-  press(ed, "right"); // 12|34 (col 2, wait: X is col 1 -> down goes to 1|234, right -> 12|34)
-  press(ed, "up"); // col 2 lands after X (1) and before 😀 (1+2 > 2)
+  press(ed, "down"); // 1|234 (col 1)
+  press(ed, "right"); // 12|34 (col 2)
+  press(ed, "up"); // col 2 lands after X and before 😀 (1 + 2 > 2)
   press(ed, "right"); // after 😀 (col 3)
   press(ed, "down");
   type(ed, "Y");
@@ -126,4 +127,10 @@ test("lines break between words, with no space left at the start of the next", (
   press(lines, "enter");
   type(lines, "cd ");
   assert.deepEqual(lines.view(2), { rows: ["ab", "cd", ""], row: 2, col: 0 });
+
+  const narrow = createEditor();
+  type(narrow, "日");
+  assert.deepEqual(narrow.view(1), { rows: ["日", ""], row: 1, col: 0 });
+  const r = render(createEditor(), { footer: "", placeholder: "message everyone or @ an agent", columns: 10 });
+  for (const l of r.lines) assert.ok(widthOf(l) <= 10, l);
 });

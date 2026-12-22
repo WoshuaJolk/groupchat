@@ -74,7 +74,7 @@ function table([head, rule, ...body], width) {
       const line = [];
       cells.forEach((cell, at) => {
         const runs = cell[n] ?? [];
-        const pad = { text: " ".repeat(wide[at] - size(runs)) };
+        const pad = { text: " ".repeat(Math.max(0, wide[at] - size(runs))) };
         line.push(...(at ? [{ text: " ".repeat(GAP) }] : []), ...(right[at] ? [pad, ...runs] : [...runs, pad]));
       });
       while (line.length && !line.at(-1).text.trim()) line.pop();

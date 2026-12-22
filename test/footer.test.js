@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { footer, header, typing, typingAt, TYPING_FRAMES, working } from "../src/style.js";
+import { activity, footer, header, pill, typing, typingAt, TYPING_FRAMES, working } from "../src/style.js";
 import { widthOf } from "../src/width.js";
 
 const info = {
@@ -16,12 +16,14 @@ test("the footer shows everything when there is room", () => {
 
 test("the footer always fits, and never drops the skipped-permissions warning", () => {
   for (const extra of [{}, { selected: "claude", picking: true, hint: "←→ choose  ↓ edit  ↑ back" }, { selected: "all", hint: "x" }, { browser: "yours" }]) {
-    for (let width = 24; width <= 120; width++) {
+    for (let width = 10; width <= 120; width++) {
       const line = footer({ ...info, ...extra }, width);
       assert.ok(widthOf(line) <= width, `${width}: ${line}`);
-      assert.ok(line.includes("skip-permissions"), `${width}: ${line}`);
+      if (width >= 24) assert.ok(line.includes("skip-permissions"), `${width}: ${line}`);
     }
   }
+  assert.ok(footer({ ...info, selected: "all" }, 24).includes("@"));
+  for (const width of [4, 12, 30]) assert.ok(widthOf(pill("click Allow in Chrome", width)) <= width);
 });
 
 test("an available update shows on the bar", () => {
@@ -35,6 +37,8 @@ test("the header says who is here and what to do next", () => {
   assert.match(top({ ...all, gemini: "signed out" }), /Codex, Claude and you[^]*connect Gemini/);
   assert.match(top({}), /nobody here yet[^]*connect agents/);
   for (const l of top(all, { cwd: `/${"deep/".repeat(60)}` }).split("\n")) assert.ok(widthOf(l) <= 100, l);
+  for (const l of top(all, { cwd: `/${"日本語/".repeat(40)}` }).split("\n")) assert.ok(widthOf(l) <= 100, l);
+  assert.ok(widthOf(activity("codex", "日本語".repeat(60))) <= 100);
 });
 
 test("the typing dots hop in turn, within the header's bubble", () => {

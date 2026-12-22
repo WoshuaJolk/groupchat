@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatRows, commandRows, isCommand, matching } from "../src/commands.js";
+import { widthOf } from "../src/width.js";
 
 test("commands are recognised, and the ones that fit are listed", () => {
   assert.deepEqual(["/update", "/STOP ", "/up", "/update now", "update", "/usr/bin"].map(isCommand), [true, true, false, false, false, false]);
@@ -22,4 +23,13 @@ test("older chats are listed with when they were used, scrolled to the one picke
   assert.equal(rows.length, 8);
   assert.ok(rows.some((r) => r.endsWith("chat 15")));
   assert.match(chatRows(many, 19, 60, now).at(-1), /19d ago +chat 19/);
+});
+
+test("command and chat rows fit narrow widths and wide characters", () => {
+  for (const w of [10, 14, 15, 25, 30]) {
+    for (const row of commandRows("/", 0, w)) assert.ok(widthOf(row) <= w, `${w}: ${row}`);
+    for (const row of chatRows([{ at: 0, text: "日本語日本語日本語日本語" }, { at: 0, text: "a very long chat title" }], 0, w, 0)) {
+      assert.ok(widthOf(row) <= w, `${w}: ${row}`);
+    }
+  }
 });

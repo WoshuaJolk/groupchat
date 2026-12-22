@@ -49,3 +49,21 @@ export function pick(row, from, to, [start, stop] = ["\x1b[7m", "\x1b[27m"]) {
 const AT_SPACE = "\x1b[28m", IN_WORD = "\x1b[28;28m";
 export const goesOn = (atSpace) => (atSpace ? AT_SPACE : IN_WORD);
 export const joint = (row) => (row.includes(AT_SPACE) ? " " : row.includes(IN_WORD) ? "" : "\n");
+
+// Plain or ANSI-styled text shortened to at most `width` cells, with "…" if cut.
+export function clip(text, width) {
+  if (width <= 0) return "";
+  if (widthOf(text) <= width) return text;
+  if (width === 1) return "…";
+  let out = "", used = 0, styled = false;
+  for (const part of text.split(SGR)) {
+    if (SGR.test(part)) { out += part; styled = !/\[0?m$/.test(part); continue; }
+    for (const g of graphemes(part)) {
+      const w = cells(g);
+      if (used + w >= width) return `${out}…${styled ? "\x1b[0m" : ""}`;
+      out += g;
+      used += w;
+    }
+  }
+  return out;
+}

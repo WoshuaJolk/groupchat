@@ -4,6 +4,7 @@ import { createMenu } from "../src/menu.js";
 import { AGENTS } from "../src/agents.js";
 import { userName } from "../src/settings.js";
 import { createMeters } from "../src/usage.js";
+import { widthOf } from "../src/width.js";
 
 const press = (menu, ...names) => names.map((name) => menu.key({ name }));
 const setup = () => {
@@ -144,4 +145,15 @@ test("enter connects an agent that is away, and disconnects from the last row", 
   assert.match(menu.lines()[1], /enter to use another account/);
   press(menu, "return");
   assert.deepEqual([saved.at(-1), menu.picking], [["another", "claude"], true]);
+});
+
+test("menu rows fit narrow terminals and stay in bounds if an agent disconnects", () => {
+  const { menu, status } = setup();
+  press(menu, "down", "down", "down"); // disconnect row
+  status.codex = "disconnected";
+  assert.match(menu.lines()[1], /enter to use another account/);
+  press(menu, "up", "left", "down", "down", "down", "right"); // all -> browser: yours
+  for (const w of [25, 40, 80]) {
+    for (const l of menu.lines(w)) assert.ok(widthOf(l) <= w, `${w}: ${l}`);
+  }
 });

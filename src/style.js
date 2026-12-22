@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import { layout } from "./markdown.js";
 import { mention, title } from "./room.js";
-import { goesOn, graphemes, widthOf } from "./width.js";
+import { cells, clip, goesOn, graphemes, widthOf } from "./width.js";
 
 const THEME_FILE = new URL("./theme.json", import.meta.url);
 export const theme = JSON.parse(fs.readFileSync(THEME_FILE, "utf8"));
@@ -32,7 +32,7 @@ export const command = (s) => sgr(fg([90, 169, 255]), s);
 
 // A label in the middle of a row, on a background of its own.
 export const pill = (text, width) => {
-  const label = ` ${text} `;
+  const label = width > 2 ? ` ${clip(text, width - 2)} ` : clip(text, width);
   return " ".repeat(Math.max(0, Math.floor((width - widthOf(label)) / 2))) + sgr(`1;${fg(base)};${behind()}`, label);
 };
 const behind = () => fg(blend(base, base.map((v) => 255 - v), 0.68)).replace("38", "48");
@@ -71,7 +71,7 @@ function draw(who, { text, bold, italic, code }) {
   return code ? paint(bold)(text) : mentions(text, paint(bold), paint(true));
 }
 
-const columns = () => Math.max(40, Math.min(process.stdout.columns || 100, 100));
+const columns = () => Math.max(20, Math.min(process.stdout.columns || 100, 100));
 
 export function message(m) {
   const text = clean(m.text);
@@ -82,8 +82,7 @@ export function message(m) {
 
 export function activity(who, text) {
   const line = clean(text.replace(/\s+/g, " ")).trim();
-  const width = columns() - 4;
-  return `${dim(theme[who].icon)} ${dim(line.length > width ? line.slice(0, width - 1) + "…" : line)}`;
+  return `${dim(theme[who].icon)} ${dim(clip(line, columns() - 4))}`;
 }
 
 // Everything at a glance, on one line under the composer. The agents are grey
@@ -109,8 +108,9 @@ export function footer({ names, agents, status = {}, folder, skipPermissions, br
   }).join("");
 
   const facts = [[notice, folder], [notice], []].map((f) => f.filter(Boolean));
+  const hints = [hint].filter(Boolean);
   const attempts = selected
-    ? [[1, [hint]], [1, []], [0, [hint]], [0, []]]
+    ? [[1, hints], [1, []], [0, hints], [0, []]]
     : [2, 1, 0].flatMap((level) => facts.map((f) => [level, f]));
   for (const [level, shown] of attempts) {
     const left = selected ? menu(level) : resting(level);
@@ -118,7 +118,8 @@ export function footer({ names, agents, status = {}, folder, skipPermissions, br
     const space = width - widthOf(left) - widthOf(right);
     if (space >= (right ? 2 : 0)) return left + " ".repeat(right ? space : 0) + right;
   }
-  return [...names.map((name) => (name === selected ? lit(name) : dim(glyph(name)))), ...warnings.slice(0, 1)].join(" ");
+  const icons = selected === "all" ? [...names, "all"] : names;
+  return clip([...icons.map((name) => (name === selected ? lit(name) : dim(glyph(name)))), ...warnings.slice(0, 1)].join(" "), width);
 }
 
 export const legend = (names, agents = {}) =>
@@ -164,18 +165,8 @@ export function working(seats, frame, width, now = Date.now()) {
   const latest = seats.filter((s) => s.doing && now - s.doing.at < LINGER_MS).sort((a, b) => b.doing.at - a.doing.at)[0];
   const room = Math.min(40, width - widthOf(dots) - 4);
   if (!latest || room < 12) return dots;
-  const text = `${theme[latest.name].icon} ${shorten(clean(latest.doing.text).replace(/\s+/g, " "), room - 2)}`;
+  const text = `${theme[latest.name].icon} ${clip(clean(latest.doing.text).replace(/\s+/g, " "), room - 2)}`;
   return dots + " ".repeat(width - widthOf(dots) - widthOf(text)) + dim(text);
-}
-
-function shorten(text, width) {
-  if (widthOf(text) <= width) return text;
-  let out = "";
-  for (const g of graphemes(text)) {
-    if (widthOf(out + g) >= width) break;
-    out += g;
-  }
-  return `${out}…`;
 }
 
 // The top of a chat: who is here. The last line is whatever helps most right now.
@@ -190,7 +181,15 @@ export function header({ names, status, user, cwd, version, resumed, setup }) {
   const home = os.homedir();
   let place = clean(cwd === home || cwd.startsWith(`${home}/`) ? `~${cwd.slice(home.length)}` : cwd);
   const room = Math.max(10, columns() - WIDE - 3);
-  if (widthOf(place) > room) place = `…${place.slice(1 - room)}`;
+  if (widthOf(place) > room) {
+    let tail = "", used = 1;
+    for (const g of graphemes(place).reverse()) {
+      if (used + cells(g) > room) break;
+      tail = g + tail;
+      used += cells(g);
+    }
+    place = `…${tail}`;
+  }
 
   const tip = resumed ? "picking up where you left off"
     : away.length ? `↓ to connect ${away.length > 1 ? "agents" : title(away[0])}`

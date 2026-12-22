@@ -5,7 +5,7 @@ import { clean, command, dim, icon, mentions, pill } from "./style.js";
 import { createFiles } from "./files.js";
 import { createInput, copy } from "./input.js";
 import { createView } from "./view.js";
-import { cells, graphemes, widthOf } from "./width.js";
+import { cells, clip, graphemes, widthOf } from "./width.js";
 
 const MAX_ROWS = 8;
 
@@ -107,7 +107,7 @@ export function createEditor() {
     let col = 0;
     all.forEach((g, i) => {
       if (g === "\n") { starts.push(i + 1); col = 0; return; }
-      if (g !== " " && col + cells(g) > width) {
+      if (g !== " " && col > 0 && col + cells(g) > width) {
         const word = all.lastIndexOf(" ", i - 1) + 1;
         starts.push(word > starts.at(-1) ? word : i);
         col = size(starts.at(-1), i);
@@ -118,7 +118,7 @@ export function createEditor() {
     const rows = starts.map((from, r) => {
       let row = "", used = 0;
       for (const g of all.slice(from, starts[r + 1])) {
-        if (g === "\n" || used + cells(g) > width) break;
+        if (g === "\n" || (used > 0 && used + cells(g) > width)) break;
         row += g;
         used += cells(g);
       }
@@ -147,8 +147,9 @@ export function createEditor() {
 // being typed, a rule, the input, a rule, the footer line, and the menu's rows
 // when it is open. Also says where the cursor goes within it.
 export function render(editor, { footer, menu = [], working = "", commands = [], placeholder, columns }) {
-  const v = editor.view(Math.max(10, columns - 3));
-  const input = isCommand(editor.text) ? v.rows.map(command) : editor.text ? v.rows.map(editor.paint) : [dim(placeholder.slice(0, columns - 3))];
+  const width = Math.max(1, columns - 3);
+  const v = editor.view(width);
+  const input = isCommand(editor.text) ? v.rows.map(command) : editor.text ? v.rows.map(editor.paint) : [dim(clip(placeholder, Math.max(0, columns - 3)))];
   const rule = dim("─".repeat(columns));
   return {
     lines: ["", ...(working ? [working] : []), ...commands, rule, ...input.map((r, i) => (i ? "  " : `${icon("you")} `) + r), rule, footer, ...menu],
@@ -203,7 +204,7 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
     const who = working(columns);
     busy = Boolean(who);
     const bare = setup.open || hidden();
-    const block = setup.open ? { lines: ["", ...setup.lines()], row: 0, col: 0 } : bare ? { lines: [""], row: 0, col: 0 } : render(editor, { footer: footer(columns), commands: choice ? chatRows(choice.chats, choice.picked, columns) : picking() ? commandRows(editor.text, picked) : [], menu: menu.lines(), working: who, placeholder: choice ? "↑↓ choose  enter open  esc back" : placeholder(), columns });
+    const block = setup.open ? { lines: ["", ...setup.lines().map((l) => clip(l, columns))], row: 0, col: 0 } : bare ? { lines: [""], row: 0, col: 0 } : render(editor, { footer: footer(columns), commands: choice ? chatRows(choice.chats, choice.picked, columns) : picking() ? commandRows(editor.text, picked, columns) : [], menu: menu.lines(columns), working: who, placeholder: choice ? "↑↓ choose  enter open  esc back" : placeholder(), columns });
     height = block.lines.length;
     const lines = view.show(columns, rows - height);
     if (flashed) block.lines[0] = pill(flashed.text, columns);
@@ -321,7 +322,7 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
   const touchUp = ({ row, col }, text) => { if (!queued && shown.length && !view.top) patch(row, col, text); };
   let ticked = "";
   const tick = () => {
-    if (!busy || queued) return;
+    if (!busy || queued || stdout.rows - height + 2 < 1) return;
     const row = working(stdout.columns);
     if (row !== ticked) patch(stdout.rows - height + 2, 1, `\x1b[2K${row}`);
     ticked = row;
