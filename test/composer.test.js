@@ -62,14 +62,17 @@ test("bracketed paste starting with a slash does not trigger command completion"
       onCommand: (c) => submitted.push("cmd:" + c),
       onQuit: () => submitted.push("quit"),
     });
-    fakeIn.write("\\x1b[200~/s\\rhello\\x03\\x1b[201~\\r");
+    fakeIn.write("\\x1b[200~/s\\rhello\\x1b[201~\\r");
+    await new Promise((r) => setTimeout(r, 30));
+    // A stuck paste (no paste-end) can still be cancelled and quit with ctrl+c.
+    fakeIn.write("\\x1b[200~stuck\\x03\\x03");
     await new Promise((r) => setTimeout(r, 30));
     composer.close({ keep: false });
     process.stderr.write(JSON.stringify(submitted));
   `;
   const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(JSON.parse(r.stderr), ["/s\nhello"]);
+  assert.deepEqual(JSON.parse(r.stderr), ["/s\nhello", "quit"]);
 });
 
 test("emoji delete whole and count as two cells", () => {

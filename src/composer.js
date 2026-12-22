@@ -133,7 +133,7 @@ export function createEditor() {
   return {
     key,
     view,
-    clear: () => set(""),
+    clear: () => { pasting = false; set(""); },
     fill: set,
     paint: (row) => mentions(row, (s) => files.paint(s, command)),
     get text() { return before + after; },
@@ -256,7 +256,7 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
   };
   const onKey = (str, k) => {
     view.unselect();
-    if (editor.pasting) {
+    if (editor.pasting && !(k.ctrl && k.name === "c")) {
       editor.key(str, k);
       picked = null;
       return refresh();
