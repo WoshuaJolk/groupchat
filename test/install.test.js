@@ -26,6 +26,7 @@ test("it installs into the home folder if npm's own is locked, and adds that to 
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.read("npm-ran"), /^install -g --prefix \S+\/\.local groupchat\.sh@latest/);
   assert.ok(r.read(".zshrc").includes(r.line));
+  assert.match(r.stdout, /open a new terminal window.*type:\n\n    groupchat\n\n$/);
 });
 
 test("bash keeps reading the profile it had", { skip: process.platform !== "darwin" }, () => {

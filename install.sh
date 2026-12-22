@@ -19,8 +19,12 @@ prefix=$(npm prefix -g)
 if ! can_write "$prefix/lib/node_modules" || ! can_write "$prefix/bin"; then prefix="$HOME/.local"; fi
 npm install -g --prefix "$prefix" "${1:-groupchat.sh@latest}" --no-audit --no-fund
 
+start() {
+  printf '\n✓ groupchat is installed. To start it, %s:\n\n    groupchat\n\n' "$1"
+}
+
 case ":$PATH:" in
-  *":$prefix/bin:"*) echo "Done. Run groupchat in any project folder."; exit ;;
+  *":$prefix/bin:"*) start "go to a project folder and type"; exit ;;
 esac
 case "${SHELL##*/}-$(uname -s)" in
   zsh-*) profile="${ZDOTDIR:-$HOME}/.zshrc" ;;
@@ -38,5 +42,5 @@ line="export PATH=\"$prefix/bin:\$PATH\""
 mkdir -p "$(dirname "$profile")"
 grep -qsF "$line" "$profile" || printf '\n%s\n' "$line" >> "$profile"
 echo "Added groupchat to your PATH in $profile."
-echo "Done. Open a new terminal and run groupchat in any project folder."
+start "open a new terminal window, go to a project folder and type"
 }

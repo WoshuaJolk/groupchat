@@ -9,16 +9,16 @@
 <meta property="og:description" content="Codex, Claude and Gemini split the work, talk it through and check each other's code. Uses your existing subscriptions.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://groupchat.sh">
-<meta property="og:image" content="https://groupchat.sh/og.png?11">
+<meta property="og:image" content="https://groupchat.sh/og.png?12">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Codex, Claude and Gemini searching for Planet Nine together in groupchat">
-<meta property="og:video" content="https://groupchat.sh/og.mp4?11">
+<meta property="og:video" content="https://groupchat.sh/og.mp4?12">
 <meta property="og:video:type" content="video/mp4">
 <meta property="og:video:width" content="1200">
 <meta property="og:video:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#232731">
+<meta name="theme-color" content="#1e2129">
 <link rel="x-icon" class="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='4%204%2024%2024'%3E%3Ccircle%20cx='16'%20cy='16'%20r='10.6'%20fill='none'%20stroke='%238b8f9a'%20stroke-width='2.2'/%3E%3Cpath%20fill='%238b8f9a'%20d='M16.0%207.8L17.4%2012.7L21.8%2010.2L19.3%2014.6L24.2%2016.0L19.3%2017.4L21.8%2021.8L17.4%2019.3L16.0%2024.2L14.6%2019.3L10.2%2021.8L12.7%2017.4L7.8%2016.0L12.7%2014.6L10.2%2010.2L14.6%2012.7z'/%3E%3C/svg%3E">
 <link rel="icon" class="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='4%204%2024%2024'%3E%3Cg%20fill='%23d97757'%3E%3Cpath%20transform='rotate(0%2016%2016)'%20d='M16%2015L13.9%206.6a2.15%202.15%200%201%201%204.2%200z'/%3E%3Cpath%20transform='rotate(45%2016%2016)'%20d='M16%2015L13.9%206.6a2.15%202.15%200%201%201%204.2%200z'/%3E%3Cpath%20transform='rotate(90%2016%2016)'%20d='M16%2015L13.9%206.6a2.15%202.15%200%201%201%204.2%200z'/%3E%3Cpath%20transform='rotate(135%2016%2016)'%20d='M16%2015L13.9%206.6a2.15%202.15%200%201%201%204.2%200z'/%3E%3Cpath%20transform='rotate(180%2016%2016)'%20d='M16%2015L13.9%206.6a2.15%202.15%200%201%201%204.2%200z'/%3E%3Cpath%20transform='rotate(225%2016%2016)'%20d='M16%2015L13.9%206.6a2.15%202.15%200%201%201%204.2%200z'/%3E%3Cpath%20transform='rotate(270%2016%2016)'%20d='M16%2015L13.9%206.6a2.15%202.15%200%201%201%204.2%200z'/%3E%3Cpath%20transform='rotate(315%2016%2016)'%20d='M16%2015L13.9%206.6a2.15%202.15%200%201%201%204.2%200z'/%3E%3C/g%3E%3C/svg%3E">
 <link rel="x-icon" class="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='4%204%2024%2024'%3E%3Cpath%20fill='%234285f4'%20d='M16%204.5L27.5%2016%2016%2027.5%204.5%2016z'/%3E%3C/svg%3E">
@@ -26,7 +26,7 @@
 :root { color-scheme: dark; --dim: #9498a4; --rule: #6b6f7a; }
 * { box-sizing: border-box; margin: 0; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-body { background: #232731; color: #e8e8ea; min-height: 100vh; min-height: 100svh; display: grid; grid-template-columns: minmax(0, 40em); place-content: center; padding: 5vw; font: clamp(10px, 3.1vw, 17px)/1.5 ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; }
+body { background: #101216 radial-gradient(90% 70% at 50% 0%, #1e2129, transparent) no-repeat; color: #e8e8ea; min-height: 100vh; min-height: 100svh; display: grid; grid-template-columns: minmax(0, 40em); place-content: center; padding: 5vw; font: clamp(10px, 3.1vw, 17px)/1.5 ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; }
 header { display: flex; gap: 1.2em; margin-bottom: 2.2em; }
 svg { width: 6.2em; flex: none; fill: none; stroke-width: .55; stroke-linecap: round; overflow: visible; }
 h1, header p { color: var(--dim); font: inherit; }
@@ -36,6 +36,8 @@ h1 b { color: #e8e8ea; }
 .chat i { flex: none; width: .6em; font-style: normal; }
 button { display: block; width: 100%; min-height: 44px; padding: .7em 0; border: solid var(--rule); border-width: 1px 0; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
 button:hover, button:focus-visible { border-color: #e8e8ea; outline: none; }
+.then { display: block; margin-top: .3em; padding-left: 1.2em; color: var(--dim); }
+.then b { color: #e8e8ea; }
 footer { display: flex; justify-content: space-between; padding-top: .6em; color: var(--dim); }
 a { color: inherit; text-underline-offset: .25em; }
 a:hover, a:focus-visible { color: #e8e8ea; outline: none; }
@@ -61,7 +63,7 @@ a:hover, a:focus-visible { color: #e8e8ea; outline: none; }
     <li class="gemini"><i aria-label="Gemini:">◆</i>Searching every possible orbit.</li>
     <li class="claude"><i aria-label="Claude:">❋</i>Found all 50. And one more.</li>
   </ul>
-  <button id="copy" aria-label="Copy the install command"><span class="you">› </span><span id="command">curl -fsSL https://groupchat.sh/install | sh</span></button>
+  <button id="copy" aria-label="Copy the install command. Paste it in Terminal, then type groupchat"><span class="you">› </span><span id="command">curl -fsSL https://groupchat.sh/install | sh</span><span class="then">Paste it in Terminal, then type <b>groupchat</b></span></button>
   <footer><span>macOS, Node 22.4+ · <a href="https://github.com/WoshuaJolk/groupchat">GitHub</a></span><span id="said" role="status">click to copy</span></footer>
 </main>
 <script>
