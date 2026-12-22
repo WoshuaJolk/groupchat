@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { Room } from "../src/room.js";
+
+const root = path.join(import.meta.dirname, "..");
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "groupchat-"));
+const KEYS = { up: "\x1b[A", down: "\x1b[B", left: "\x1b[D", right: "\x1b[C", enter: "\r" };
+
+// The real screen, with the stand-in agents. `press` takes keys by name, or text.
+function open(t, cwd, ...args) {
+  const env = { ...process.env, PATH: `${path.join(root, "test/stubs")}:${process.env.PATH}`, STUB_MODE: "ok", CODEX_HOME: cwd,
+    GROUPCHAT_SETTINGS: path.join(cwd, "settings.json"), NODE_OPTIONS: `--import=${path.join(root, "test/stubs/terminal.js")}` };
+  for (const name of ["ROOM", "AGENT", "CHILD", "SCREEN"]) delete env[`GROUPCHAT_${name}`];
+  const child = spawn(path.join(root, "bin/groupchat"), args, { cwd, env, detached: true, stdio: ["pipe", "ignore", "pipe"] });
+  const exit = once(child, "exit");
+  let stderr = "";
+  child.stderr.on("data", (chunk) => { stderr += chunk; });
+  // All of its group, as after an update the first process waits for the next.
+  t.after(async () => { try { process.kill(-child.pid, "SIGTERM"); } catch { /* it has quit */ } await exit; });
+  return {
+    exit,
+    async press(...keys) {
+      for (const key of keys) {
+        child.stdin.write(KEYS[key] ?? key);
+        await delay(80);
+      }
+    },
+    async until(done) {
+      for (let i = 0; i < 160; i++) {
+        try { if (done()) return; } catch { /* not there yet */ }
+        await delay(50);
+      }
+      assert.fail(`waited too long: ${done}\n${stderr}`);
+    },
+  };
+}
+const said = (room, who) => room.messages().filter((m) => m.from === who).length;
+
+test("checks turned back on in the menu stay on after an update, despite --yolo", { timeout: 30_000 }, async (t) => {
+  const cwd = tmp();
+  const chat = open(t, cwd, "-a", "claude", "-m", "claude=haiku", "--yolo", "hello");
+  await chat.until(() => said(Room.latest(cwd), "claude") === 1);
+  const room = Room.latest(cwd);
+  const args = () => fs.readFileSync(path.join(room.dir, "args-claude"), "utf8");
+  assert.match(args(), /bypassPermissions/);
+  await chat.press("down", "left", "down", "down", "right");
+  await chat.until(() => JSON.parse(fs.readFileSync(path.join(cwd, "settings.json"), "utf8")).skipPermissions === false);
+  await chat.press("up", "up", "up", "/update", "enter");
+  await chat.until(() => fs.existsSync(room.handoverFile));
+  await chat.until(() => !fs.existsSync(room.handoverFile));
+  await delay(500);
+  await chat.press("again", "enter");
+  await chat.until(() => said(room, "claude") === 2);
+  assert.doesNotMatch(args(), /bypassPermissions/);
+  assert.match(args(), /--model haiku/); // an option that was left alone
+  assert.deepEqual(fs.readdirSync(cwd).filter((f) => f.includes(".update-")), []);
+  await chat.press("/quit", "enter");
+  assert.deepEqual(await chat.exit, [0, null]);
+});
+
+test("a chat reopened with /resume keeps the agents it had", { timeout: 30_000 }, async (t) => {
+  const cwd = tmp();
+  const older = Room.create(cwd, { problem: "one", agents: ["claude"] });
+  older.post("claude", "hello");
+  const chat = open(t, cwd, "two");
+  await chat.until(() => said(Room.all(cwd).find((r) => r.dir !== older.dir), "gemini") === 1);
+  await chat.press("/resume", "enter");
+  await delay(300);
+  await chat.press("enter");
+  await delay(1500);
+  await chat.press("@all three", "enter");
+  await chat.until(() => older.messages().some((m) => m.text === "@all three") && said(older, "claude") > 1);
+  await delay(1500);
+  assert.deepEqual([said(older, "codex"), said(older, "gemini")], [0, 0]);
+});
+
+test("settings that cannot be read are reported, and not waited on", { timeout: 10_000 }, async (t) => {
+  const cwd = tmp();
+  fs.writeFileSync(path.join(cwd, "settings.json"), "{oops");
+  assert.deepEqual(await open(t, cwd, "settings").exit, [1, null]);
+});

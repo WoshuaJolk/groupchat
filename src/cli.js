@@ -6,7 +6,7 @@ import { AGENTS } from "./agents.js";
 import { endJob, startJob } from "./jobs.js";
 import { format, USER, Room } from "./room.js";
 import { run } from "./run.js";
-import { loadSettings } from "./settings.js";
+import { handOverChoices, loadSettings, takeOverChoices } from "./settings.js";
 import { detectBackground, message } from "./style.js";
 import { install, restart, version } from "./update.js";
 
@@ -52,7 +52,7 @@ export async function main(argv) {
     throw new Error("inside a session, use: say, read, wait, run");
   }
   if (first === "log" && !rest.length) return showLog();
-  if (first === "settings" && !rest.length) return void await import("../dev/playground.js");
+  if (first === "settings" && !rest.length) return void await import("../dev/playground-ui.js");
   if (first === "update" && !rest.length) return void console.log(await install());
   if (Object.hasOwn(ROOM_COMMANDS, first) && rest.length === 0) {
     throw new Error(`"${first}" only works for agents inside a session`);
@@ -95,10 +95,14 @@ async function start(argv) {
   const room = o.resume ? Room.latest(cwd) : null;
   if (o.resume && !room) throw new Error("no conversations to resume in this directory");
 
-  const team = o.agents?.split(",") ?? room?.info.agents ?? Object.keys(AGENTS);
-  const names = [...new Set(team.map((s) => s.trim()).filter(Boolean))];
-  for (const n of names) known(n);
-  if (!names.length) throw new Error("--agents wants at least one name");
+  const teamFor = (room) => {
+    const team = o.agents?.split(",") ?? room?.info.agents ?? Object.keys(AGENTS);
+    const names = [...new Set(team.map((s) => s.trim()).filter(Boolean))];
+    for (const n of names) known(n);
+    if (!names.length) throw new Error("--agents wants at least one name");
+    return names;
+  };
+  teamFor(room);
 
   const settings = loadSettings();
   const models = { ...settings.models, ...perAgent(o.model, "--model") };
@@ -106,14 +110,18 @@ async function start(argv) {
   const compactAt = Number(o["compact-at"] ?? settings.compactAt);
   if (!(compactAt >= 10 && compactAt <= 95)) throw new Error("--compact-at wants a number from 10 to 95");
   const choices = { models, efforts, compactAt, skipPermissions: o.yolo ?? o["dangerously-skip-permissions"] ?? settings.skipPermissions, browser: settings.browser, name: settings.name, off: o.agents ? [] : settings.off };
+  // After an update the same options are passed again, but what was changed in
+  // the menu since then counts.
+  if (process.env.GROUPCHAT_CHILD) Object.assign(choices, takeOverChoices());
   const start = (problem, room) => run({
-    problem, room, names, cwd, choices, verbose: o.verbose,
+    problem, room, names: teamFor(room), cwd, choices, verbose: o.verbose,
     maxTurns: positive(o["max-turns"], "--max-turns"),
     minutes: positive(o.minutes, "--minutes"),
   });
   let result = await start(problem, room);
   while (result.fresh || result.open) result = await start("", result.open ?? null);
   if (!result.update) return result;
+  handOverChoices(choices);
   const note = await install();
   // The new screen would cover it, so it is shown there.
   if (result.room) result.room.handOver({ ...result.room.takeOver(), note });

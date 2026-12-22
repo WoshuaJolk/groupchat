@@ -44,6 +44,24 @@ export function saveChoice(field, name, value) {
 
 export const saveShared = (key, value) => saveSettings({ ...loadSettings(), [key]: value });
 
+// All that is chosen in a chat, options included, for the version that carries on
+// after an update. Not kept in the room, where agents could change it. The
+// first process stays while updates replace the one that it started.
+const choicesFile = () => `${settingsFile()}.update-${process.env.GROUPCHAT_CHILD ? process.ppid : process.pid}`;
+export function handOverChoices(choices) {
+  fs.mkdirSync(path.dirname(choicesFile()), { recursive: true });
+  fs.writeFileSync(choicesFile(), JSON.stringify(choices));
+}
+export function takeOverChoices() {
+  try {
+    const choices = JSON.parse(fs.readFileSync(choicesFile(), "utf8"));
+    fs.rmSync(choicesFile());
+    return choices;
+  } catch {
+    return {}; // from a version before this
+  }
+}
+
 // The name to use, unless there is none or an agent already goes by it.
 const TAKEN = /^(codex|claude|gemini|user)$/i;
 export const nameTaken = (choices) => TAKEN.test(choices.name?.trim() ?? "");
