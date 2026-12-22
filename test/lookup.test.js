@@ -109,3 +109,59 @@ test("loadAgent resolves cleanly when a CLI fails during lookup", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("batched lookups keep partial answers if the second request never returns", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "groupchat-partial-"));
+  // Fake codex app-server answers account/read (id=1) then exits without answering rateLimits (id=2).
+  fs.writeFileSync(path.join(dir, "codex"), `#!/bin/sh
+if [ "$1" = "debug" ]; then exec "${path.join(stubs, "codex")}" "$@"; fi
+exec "${process.execPath}" -e '
+  const rl = require("node:readline").createInterface({ input: process.stdin });
+  rl.on("line", (l) => {
+    const q = JSON.parse(l);
+    if (q.id === 0) console.log(JSON.stringify({ id: 0, result: {} }));
+    if (q.id === 1) { console.log(JSON.stringify({ id: 1, result: { account: { email: "kept@example.com" } } })); process.exit(0); }
+  });
+'
+`, { mode: 0o755 });
+  // Fake claude answers initialize (models) then exits without answering get_usage.
+  fs.writeFileSync(path.join(dir, "claude"), `#!/bin/sh
+if [ "$1" = "auth" ]; then exec "${path.join(stubs, "claude")}" "$@"; fi
+exec "${process.execPath}" -e '
+  const rl = require("node:readline").createInterface({ input: process.stdin });
+  rl.on("line", (l) => {
+    const q = JSON.parse(l);
+    if (q.request?.subtype === "initialize") {
+      console.log(JSON.stringify({ type: "control_response", response: { request_id: "initialize", response: { models: [{ value: "opus", displayName: "Opus 9", supportedEffortLevels: ["high"] }] } } }));
+      process.exit(0);
+    }
+  });
+'
+`, { mode: 0o755 });
+  const env = { ...process.env, PATH: `${dir}:${process.env.PATH}` };
+  for (const name of ["ROOM", "AGENT", "CHILD", "SCREEN"]) delete env[`GROUPCHAT_${name}`];
+  try {
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", `
+      import { createMeters, loadAgent } from "./src/usage.js";
+      const catalogs = {};
+      const meters = createMeters(["codex", "claude"]);
+      const codexEmail = await loadAgent("codex", { choices: { models: {}, efforts: {} }, catalogs, meters });
+      const claudeEmail = await loadAgent("claude", { choices: { models: {}, efforts: {} }, catalogs, meters });
+      console.log(JSON.stringify({
+        codexEmail,
+        claudeEmail,
+        claudeModels: catalogs.claude.map((m) => m.id),
+        codexQuota: meters.of("codex").quota,
+      }));
+    `], { cwd: root, env, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout), {
+      codexEmail: "kept@example.com",
+      claudeEmail: "old@example.com",
+      claudeModels: ["opus"],
+      codexQuota: [],
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

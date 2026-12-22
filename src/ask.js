@@ -15,12 +15,17 @@ export async function run(bin, args) {
 }
 
 // Start a process, write `lines`, and resolve with what `onEvent` returns first.
-function converse(bin, args, lines, onEvent) {
+// `onClose` may return partial answers if the process exits or times out early.
+function converse(bin, args, lines, onEvent, onClose) {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { cwd: os.tmpdir(), stdio: ["pipe", "pipe", "ignore"], timeout: TIMEOUT });
     const send = (message) => child.stdin.write(`${JSON.stringify(message)}\n`);
     child.on("error", reject);
-    child.on("close", () => reject(new Error(`${bin} gave no answer`)));
+    child.on("close", () => {
+      const partial = onClose?.();
+      if (partial !== undefined) resolve(partial);
+      else reject(new Error(`${bin} gave no answer`));
+    });
     child.stdin.on("error", () => {});
     lines.forEach(send);
     createInterface({ input: child.stdout }).on("line", (line) => {
@@ -45,7 +50,7 @@ export function askClaude(subtypes, model) {
     if (event.type !== "control_response") return undefined;
     answers[event.response.request_id] = event.response.response ?? null;
     return asked.every((s) => s in answers) ? answers : undefined;
-  });
+  }, () => (Object.keys(answers).length ? answers : undefined));
 }
 
 export function askCodexAll(calls) {
@@ -61,7 +66,7 @@ export function askCodexAll(calls) {
     }
     if (event.id >= 1 && event.id <= calls.length) answers[event.id - 1] = event.result ?? null;
     return Object.keys(answers).length === calls.length ? calls.map((_, i) => answers[i]) : undefined;
-  });
+  }, () => (Object.keys(answers).length ? calls.map((_, i) => answers[i] ?? null) : undefined));
 }
 
 export const askCodex = (method, params) => askCodexAll([[method, params]]).then(([r]) => r);
