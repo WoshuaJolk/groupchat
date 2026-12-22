@@ -1,5 +1,6 @@
 {
   "headers": [
     { "source": "/install", "headers": [{ "key": "Content-Type", "value": "text/plain; charset=utf-8" }] }
-  ]
+  ],
+  "crons": [{ "path": "/api/npm", "schedule": "0 12 * * *" }]
 }

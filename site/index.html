@@ -49,6 +49,7 @@ document.getElementById("copy").onclick = async () => {
   try {
     await navigator.clipboard.writeText(command.textContent);
     said.textContent = "copied";
+    window.posthog?.capture?.("install copied");
   } catch {
     getSelection().selectAllChildren(command);
     said.textContent = "selected";
@@ -57,5 +58,6 @@ document.getElementById("copy").onclick = async () => {
   timer = setTimeout(() => { said.textContent = "click to copy"; }, 1500);
 };
 </script>
+<script async src="https://us-assets.i.posthog.com/static/array.js" onload='posthog.init("phc_noY5FAuFVvtBwwd6VESJdzN4ThzUpxk7WvtAvp8myGEF", { api_host: "https://us.i.posthog.com", persistence: "memory", person_profiles: "identified_only", autocapture: false, disable_session_recording: true })'></script>
 </body>
 </html>
