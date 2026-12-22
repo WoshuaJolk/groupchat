@@ -226,8 +226,12 @@ export async function detectBackground() {
     stdin.resume();
     stdout.write("\x1b]11;?\x07");
   });
-  const m = reply.match(/rgb:([0-9a-f]{2})[0-9a-f]*\/([0-9a-f]{2})[0-9a-f]*\/([0-9a-f]{2})/i);
-  if (!m) return;
-  const [r, g, b] = m.slice(1).map((h) => parseInt(h, 16));
-  if (0.299 * r + 0.587 * g + 0.114 * b > 140) base = [0, 0, 0];
+  const m = reply.match(/rgb:([0-9a-f]{1,4})\/([0-9a-f]{1,4})\/([0-9a-f]{1,4})/i);
+  if (m) {
+    const [r, g, b] = m.slice(1).map((h) => (parseInt(h, 16) * 255) / ((1 << (4 * h.length)) - 1));
+    base = 0.299 * r + 0.587 * g + 0.114 * b > 140 ? [0, 0, 0] : [255, 255, 255];
+    return;
+  }
+  const bg = process.env.COLORFGBG?.split(";").at(-1);
+  if (bg && /^\d+$/.test(bg)) base = bg === "7" || bg === "15" ? [0, 0, 0] : [255, 255, 255];
 }
