@@ -7,6 +7,7 @@ import net from "node:net";
 import { createInterface } from "node:readline";
 
 const [socket, owner, command, ...args] = process.argv.slice(2);
+const ANY = ["list_pages", "new_page"]; // the rest must name a tab
 const HIDDEN = ["resize_page", "open_devtools", "reveal_in_devtools"]; // these act on the user's window
 
 const server = spawn(command, args, { stdio: ["pipe", "pipe", "ignore"] });
@@ -46,7 +47,8 @@ const failure = (text) => ({ result: { content: [{ type: "text", text }], isErro
 
 async function call(who, { name, arguments: input = {} }) {
   if (HIDDEN.includes(name)) return failure("Not available in the user's own browser.");
-  if ("pageId" in input && tabs.get(Number(input.pageId)) !== who) return failure("Not one of your tabs. Open your own with new_page.");
+  if (!ANY.includes(name) && tabs.get(Number(input.pageId)) !== who) return failure("Not one of your tabs. Open your own with new_page.");
+  if (input.browserWindow) return failure("Only your own tab can be recorded, not the user's window."); // it shows whichever tab is in front
   const opens = name === "new_page";
   const reply = await ask("tools/call", { name, arguments: opens ? { ...input, background: true } : input });
   if (!reply.result?.isError) fs.writeFileSync(`${socket}.ok`, "");

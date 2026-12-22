@@ -27,16 +27,19 @@ test("agents share one connection to the user's Chrome, and keep to their own ta
     assert.deepEqual((await a.ask("tools/list")).tools.map((t) => t.name), ["new_page"]);
     assert.ok(!fs.existsSync(`${socket}.ok`));
     assert.equal(await a.use("list_pages"), "## Pages\nnone of yours; open one with new_page");
-    assert.deepEqual(await Promise.all([a.use("new_page", { url: "https://a.example" }), b.use("new_page", { url: "https://b.example" })]),
-      ["## Pages\n2: https://a.example [selected]", "## Pages\n3: https://b.example [selected]"]);
+    const opened = await Promise.all([a.use("new_page", { url: "https://a.example" }), b.use("new_page", { url: "https://b.example" })]);
+    const [mine, theirs] = opened.map((text) => Number(text.match(/^## Pages\n(\d): /)?.[1]));
+    assert.deepEqual([[mine, theirs].sort(), opened], [[2, 3], [`## Pages\n${mine}: https://a.example [selected]`, `## Pages\n${theirs}: https://b.example [selected]`]]);
     assert.ok(fs.existsSync(`${socket}.ok`));
-    assert.equal(await a.use("take_snapshot", { pageId: 2 }), "https://a.example");
-    for (const pageId of [1, 3, "1"]) assert.match(await a.use("take_snapshot", { pageId }), /Not one of your tabs/);
-    assert.match(await a.use("resize_page", { pageId: 2 }), /Not available/);
+    assert.equal(await a.use("take_snapshot", { pageId: mine }), "https://a.example");
+    for (const pageId of [1, theirs, "1"]) assert.match(await a.use("take_snapshot", { pageId }), /Not one of your tabs/);
+    assert.match(await a.use("take_snapshot"), /Not one of your tabs/);
+    assert.match(await a.use("resize_page", { pageId: mine }), /Not available/);
+    assert.match(await a.use("screencast_start", { pageId: mine, browserWindow: true }), /Only your own tab/);
     // The next turn has a new bridge, but the same tabs.
     a.child.kill();
     const again = agent("codex");
-    assert.equal(await again.use("list_pages"), "## Pages\n2: https://a.example");
+    assert.equal(await again.use("list_pages"), `## Pages\n${mine}: https://a.example`);
   } finally { owner.kill(); }
   assert.ok(await until(() => !fs.existsSync(socket) && b.child.exitCode !== null), "it all goes when the chat does");
 });
