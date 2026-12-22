@@ -5,7 +5,7 @@ import { clean, command, dim, icon, mentions, pill } from "./style.js";
 import { createFiles } from "./files.js";
 import { createInput, copy } from "./input.js";
 import { createView } from "./view.js";
-import { cells, graphemes } from "./width.js";
+import { cells, graphemes, widthOf } from "./width.js";
 
 const MAX_ROWS = 8;
 
@@ -36,6 +36,15 @@ export function createEditor() {
     const all = before + after;
     before = all.slice(0, i);
     after = all.slice(i);
+  };
+  const offsetAt = (line, target) => {
+    let used = 0, offset = 0;
+    for (const g of graphemes(line)) {
+      if (used + cells(g) > target) break;
+      used += cells(g);
+      offset += g.length;
+    }
+    return offset;
   };
 
   // Returns the message when enter submits one, otherwise null.
@@ -75,14 +84,15 @@ export function createEditor() {
     else if (k.name === "right") moveTo(before.length + (graphemes(after)[0]?.length ?? 0));
     else if (k.name === "up" || k.name === "down") {
       const up = k.name === "up";
-      const column = before.length - lineStart();
+      const column = widthOf(before.slice(lineStart()));
       if (up && before.includes("\n")) {
         const start = before.lastIndexOf("\n", lineStart() - 2) + 1;
-        moveTo(Math.min(start + column, lineStart() - 1));
+        moveTo(start + offsetAt(before.slice(start, lineStart() - 1), column));
       } else if (!up && after.includes("\n")) {
         const start = before.length + lineEnd() + 1;
-        const next = (before + after).indexOf("\n", start);
-        moveTo(Math.min(start + column, next < 0 ? before.length + after.length : next));
+        const all = before + after;
+        const next = all.indexOf("\n", start);
+        moveTo(start + offsetAt(all.slice(start, next < 0 ? all.length : next), column));
       } else recall(at + (up ? -1 : 1));
     } else if (str && !k.ctrl && !k.meta) insert(clean(str));
     return null;

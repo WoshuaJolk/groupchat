@@ -11,6 +11,7 @@ export function createView() {
   let unseen = 0; // how many came in since
   let top = 0; // the first row showing
   let height = 0;
+  let lastColumns = 0;
   let rows = [];
   let selection = null; // { from, to }, each { row, col }
 
@@ -46,6 +47,7 @@ export function createView() {
     },
     // What to show in `space` rows: never more than that, but maybe fewer.
     show(columns, space) {
+      if (columns !== lastColumns) { lastColumns = columns; selection = null; }
       rows = printed.flatMap((entry) => rowsFor(entry, columns));
       height = Math.max(0, space);
       const most = Math.max(0, rows.length - height);
@@ -62,8 +64,8 @@ export function createView() {
     page: () => Math.max(1, height - 2),
     latest() { up = 0; },
     // `row` and `col` are of the screen, from 0.
-    select(row, col) { selection = row < height && top + row < rows.length ? { from: { row: top + row, col }, to: null } : null; },
-    extend(row, col) { if (selection) selection.to = { row: Math.min(top + Math.min(row, height - 1), rows.length - 1), col }; },
+    select(row, col) { selection = row >= 0 && row < height && top + row < rows.length ? { from: { row: top + row, col }, to: null } : null; },
+    extend(row, col) { if (selection) selection.to = { row: Math.max(0, Math.min(top + Math.min(row, height - 1), rows.length - 1)), col }; },
     unselect() { selection = null; },
     get selection() {
       if (!selection?.to) return "";
@@ -72,7 +74,7 @@ export function createView() {
         const range = selected(i);
         if (range) text = (text === null ? "" : text + joint(row)) + pick(row, ...range).text.trimEnd();
       });
-      return text;
+      return text ?? "";
     },
   };
 }

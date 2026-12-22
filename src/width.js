@@ -18,7 +18,7 @@ export function wrapRows(text, columns) {
       row += part;
     } else for (const g of graphemes(part)) {
       if (g === "\n" || g === "\r\n") { next(); continue; }
-      if (used + cells(g) > columns) next();
+      if (used > 0 && used + cells(g) > columns) next();
       row += g;
       used += cells(g);
     }
@@ -33,11 +33,12 @@ export function pick(row, from, to, [start, stop] = ["\x1b[7m", "\x1b[27m"]) {
   for (const part of row.split(SGR)) {
     if (SGR.test(part)) { out += part + (on ? start : ""); continue; }
     for (const g of graphemes(part)) {
-      const inside = at >= from && at < to;
+      const w = cells(g);
+      const inside = at + w > from && at < to;
       if (inside !== on) { out += inside ? start : stop; on = inside; }
       if (inside) text += g;
       out += g;
-      at += cells(g);
+      at += w;
     }
   }
   return { row: out + (on ? stop : ""), text };

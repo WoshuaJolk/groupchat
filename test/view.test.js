@@ -9,6 +9,7 @@ import { wrapRows } from "../src/width.js";
 test("rows cut from styled text keep their style", () => {
   assert.deepEqual(wrapRows("\x1b[1mabcd\x1b[0mef\n\ngh", 3), ["\x1b[1mabc", "\x1b[1md\x1b[0mef", "", "gh"]);
   assert.deepEqual(wrapRows("a日本", 3), ["a日", "本"]);
+  assert.deepEqual(wrapRows("日", 1), ["日"]);
 });
 
 test("scrolled up, it stays put as messages come in, until sent back", () => {
@@ -36,6 +37,16 @@ test("dragging selects text, in either direction", () => {
   view.extend(0, 6);
   assert.equal(view.selection, "there\ngen");
   assert.match(view.show(20, 5)[0], /hello \x1b\[48;[\d;]+mthere/);
+
+  // Wide characters count when selection starts on their second cell, and resize clears selection.
+  const wide = createView();
+  wide.add("❂ 日本語", 20);
+  wide.show(20, 5);
+  wide.select(0, 3); // second cell of 日
+  wide.extend(0, 4); // first cell of 本
+  assert.equal(wide.selection, "日本");
+  wide.show(10, 5);
+  assert.equal(wide.selection, "");
 });
 
 test("mouse events are told apart from typing, even when cut in two", async () => {

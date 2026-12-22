@@ -51,6 +51,26 @@ test("emoji delete whole and count as two cells", () => {
   assert.equal(ed.text, "a");
 });
 
+test("moving up and down across lines keeps emoji intact and aligns by display width", () => {
+  const ed = createEditor();
+  type(ed, "😀abc");
+  press(ed, "enter");
+  type(ed, "1234");
+  press(ed, "left");
+  press(ed, "left");
+  press(ed, "left"); // 1|234 (col 1)
+  press(ed, "up");
+  type(ed, "X");
+  assert.equal(ed.text, "X😀abc\n1234");
+  press(ed, "down");
+  press(ed, "right"); // 12|34 (col 2, wait: X is col 1 -> down goes to 1|234, right -> 12|34)
+  press(ed, "up"); // col 2 lands after X (1) and before 😀 (1+2 > 2)
+  press(ed, "right"); // after 😀 (col 3)
+  press(ed, "down");
+  type(ed, "Y");
+  assert.equal(ed.text, "X😀abc\n123Y4");
+});
+
 test("long text wraps and the cursor's row stays in view", () => {
   const ed = createEditor();
   type(ed, "x".repeat(10));
