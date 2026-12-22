@@ -172,7 +172,7 @@ export function working(seats, frame, width, now = Date.now()) {
 // The top of a chat: who is here. The last line is whatever helps most right now.
 export function header({ names, status, user, cwd, version, resumed, setup }) {
   const here = names.filter((n) => status[n] === "on");
-  const away = names.filter((n) => !here.includes(n));
+  const away = names.filter((n) => status[n] && status[n] !== "on");
   const people = [...here.map((n) => draw(n, { text: title(n) })), draw("you", { text: user ?? "you" })];
   const members = people.length > 1 ? `${people.slice(0, -1).join(dim(", "))} ${dim("and")} ${people.at(-1)}` : dim("nobody here yet");
   const outline = fg(blend(base, [128, 128, 128], 0.45));
@@ -193,6 +193,7 @@ export function header({ names, status, user, cwd, version, resumed, setup }) {
 
   const tip = resumed ? "picking up where you left off"
     : away.length ? `↓ to connect ${away.length > 1 ? "agents" : title(away[0])}`
+    : !here.length ? "↓ to connect agents"
     : "↓ for models and settings";
   return [
     `${line(BUBBLE[0])}  ${bold("groupchat")} ${dim(`v${version}`)}`,
