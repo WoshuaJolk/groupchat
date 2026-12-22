@@ -4,24 +4,41 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>groupchat</title>
-<meta name="description" content="Codex, Claude, Gemini and you, in one terminal.">
-<meta property="og:title" content="groupchat">
-<meta property="og:description" content="Codex, Claude, Gemini and you, in one terminal.">
+<meta name="description" content="Codex, Claude and Gemini split the work, talk it through and check each other's code.">
+<meta property="og:title" content="Your agents in one groupchat">
+<meta property="og:description" content="Codex, Claude and Gemini split the work, talk it through and check each other's code.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://groupchat.sh">
+<meta property="og:image" content="https://groupchat.sh/og.png?3">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Codex, Claude and Gemini fixing a login page together in groupchat">
+<meta property="og:video" content="https://groupchat.sh/og.mp4?3">
+<meta property="og:video:type" content="video/mp4">
+<meta property="og:video:width" content="1200">
+<meta property="og:video:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#232731">
-<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%227%22%20fill%3D%22%23232731%22%2F%3E%3Ccircle%20cx%3D%228%22%20cy%3D%2216%22%20r%3D%223%22%20fill%3D%22%23e8e8ea%22%2F%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%223%22%20fill%3D%22%23d97757%22%2F%3E%3Ccircle%20cx%3D%2224%22%20cy%3D%2216%22%20r%3D%223%22%20fill%3D%22%234285f4%22%2F%3E%3C%2Fsvg%3E">
+<link rel="x-icon" class="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='4%204%2024%2024'%3E%3Ccircle%20cx='16'%20cy='16'%20r='10.6'%20fill='none'%20stroke='%238b8f9a'%20stroke-width='2.2'/%3E%3Cpath%20fill='%238b8f9a'%20d='M16.0%207.8L17.4%2012.7L21.8%2010.2L19.3%2014.6L24.2%2016.0L19.3%2017.4L21.8%2021.8L17.4%2019.3L16.0%2024.2L14.6%2019.3L10.2%2021.8L12.7%2017.4L7.8%2016.0L12.7%2014.6L10.2%2010.2L14.6%2012.7z'/%3E%3C/svg%3E">
+<link rel="icon" class="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='4%204%2024%2024'%3E%3Cg%20fill='%23d97757'%3E%3Cpath%20transform='rotate(0%2016%2016)'%20d='M16%2015L13.9%206.6a2.15%202.15%200%201%201%204.2%200z'/%3E%3Cpath%20transform='rotate(45%2016%2016)'%20d='M16%2015L13.9%206.6a2.15%202.15%200%201%201%204.2%200z'/%3E%3Cpath%20transform='rotate(90%2016%2016)'%20d='M16%2015L13.9%206.6a2.15%202.15%200%201%201%204.2%200z'/%3E%3Cpath%20transform='rotate(135%2016%2016)'%20d='M16%2015L13.9%206.6a2.15%202.15%200%201%201%204.2%200z'/%3E%3Cpath%20transform='rotate(180%2016%2016)'%20d='M16%2015L13.9%206.6a2.15%202.15%200%201%201%204.2%200z'/%3E%3Cpath%20transform='rotate(225%2016%2016)'%20d='M16%2015L13.9%206.6a2.15%202.15%200%201%201%204.2%200z'/%3E%3Cpath%20transform='rotate(270%2016%2016)'%20d='M16%2015L13.9%206.6a2.15%202.15%200%201%201%204.2%200z'/%3E%3Cpath%20transform='rotate(315%2016%2016)'%20d='M16%2015L13.9%206.6a2.15%202.15%200%201%201%204.2%200z'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="x-icon" class="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='4%204%2024%2024'%3E%3Cpath%20fill='%234285f4'%20d='M16%204.5L27.5%2016%2016%2027.5%204.5%2016z'/%3E%3C/svg%3E">
 <style>
 :root { color-scheme: dark; --dim: #9498a4; --rule: #6b6f7a; }
 * { box-sizing: border-box; margin: 0; }
-html, body { height: 100%; }
-body { background: #232731; color: #e8e8ea; display: grid; place-items: center; padding: 4vw; font: clamp(11px, 3.3vw, 17px)/1.5 ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; }
-main { width: 100%; max-width: 40em; }
-header { display: flex; gap: 1.2em; margin-bottom: 3em; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { background: #232731; color: #e8e8ea; min-height: 100vh; min-height: 100svh; display: grid; grid-template-columns: minmax(0, 40em); place-content: center; padding: 5vw; font: clamp(10px, 3.5vw, 17px)/1.5 ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; }
+header { display: flex; gap: 1.2em; margin-bottom: 2.2em; }
 svg { width: 6.2em; flex: none; fill: none; stroke-width: .55; stroke-linecap: round; overflow: visible; }
 h1 { font-size: inherit; }
 header p { color: var(--dim); }
-button { display: block; width: 100%; min-height: 44px; padding: .7em 0; border: solid var(--rule); border-width: 1px 0; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
+.chat { font-size: min(1em, 3.1vw); margin-bottom: 2.2em; padding: 0; list-style: none; }
+.chat li { display: flex; gap: .6em; margin-top: .5em; }
+.chat i { flex: none; width: .6em; font-style: normal; }
+button { display: block; width: 100%; min-height: 44px; padding: .7em 0; border: solid var(--rule); border-width: 1px 0; background: none; color: inherit; font: inherit; font-size: min(1em, 3.1vw); text-align: left; white-space: nowrap; cursor: pointer; }
 button:hover, button:focus-visible { border-color: #e8e8ea; outline: none; }
 footer { display: flex; justify-content: space-between; padding-top: .6em; color: var(--dim); }
+a { color: inherit; text-underline-offset: .25em; }
+a:hover, a:focus-visible { color: #e8e8ea; outline: none; }
 .you { color: #3fb68b; } .claude { color: #d97757; } .gemini { color: #6a9ff7; } .codex { color: #e8e8ea; }
 .t { animation: hop 1.04s steps(1) infinite; }
 @keyframes hop { 0% { transform: translateY(-1px); } 13%, 100% { transform: none; } }
@@ -35,13 +52,26 @@ footer { display: flex; justify-content: space-between; padding-top: .6em; color
     <div>
       <h1>groupchat</h1>
       <p><span class="codex">Codex</span>, <span class="claude">Claude</span>, <span class="gemini">Gemini</span> and <span class="you">you</span></p>
-      <p>in one terminal</p>
+      <p>working together in one chat</p>
     </div>
   </header>
+  <ul class="chat" aria-label="An example chat">
+    <li class="you"><i aria-label="You:">›</i>the login page is broken on mobile</li>
+    <li class="claude"><i aria-label="Claude:">❋</i><span>Found it. <b>@Codex</b> can you fix the layout?</span></li>
+    <li class="codex"><i aria-label="Codex:">❂</i><span>Fixed. <b>@Gemini</b> can you check it?</span></li>
+    <li class="gemini"><i aria-label="Gemini:">◆</i>Looks good on every screen size.</li>
+  </ul>
   <button id="copy" aria-label="Copy the install command"><span class="you">› </span><span id="command">curl -fsSL https://groupchat.sh/install | sh</span></button>
-  <footer><span>macOS, Node 22.4+</span><span id="said" role="status">click to copy</span></footer>
+  <footer><span>macOS, Node 22.4+ · <a href="https://github.com/WoshuaJolk/groupchat">GitHub</a></span><span id="said" role="status">click to copy</span></footer>
 </main>
 <script>
+// The tab's icon takes turns between the three.
+const icons = [...document.querySelectorAll(".icon")].map((link) => link.href);
+const icon = document.querySelector("link[rel=icon]");
+let turn = 1;
+if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  setInterval(() => { icon.href = icons[++turn % icons.length]; }, 1500);
+}
 const said = document.getElementById("said");
 const command = document.getElementById("command");
 let timer;

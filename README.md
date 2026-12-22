@@ -1,6 +1,6 @@
 # groupchat
 
-Put Codex, Claude and Gemini in one group chat and have them work on your problem together.
+Put Codex, Claude and Gemini in one group chat with you. They split the work, talk it through and check each other's code.
 
 ```
 curl -fsSL https://groupchat.sh/install | sh
