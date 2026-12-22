@@ -6,12 +6,13 @@ import { PassThrough } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 
 const MOUSE = /\x1b\[<(\d+);(\d+);(\d+)([Mm])/g;
-const CUT_OFF = /\x1b(\[(<[\d;]*)?)?$/; // an event may be split over two reads
+const CUT_OFF = /\x1b(\[(<[\d;]*|2(0[01]?)?)?)?$/; // an event may be split over two reads
 
 export function createInput(stdin, { onKey, onMouse }) {
   const keys = new PassThrough();
   const decoder = new StringDecoder("utf8");
   let rest = "";
+  let pasting = false;
   let timer = null;
   emitKeypressEvents(keys);
   keys.on("keypress", onKey);
@@ -24,20 +25,25 @@ export function createInput(stdin, { onKey, onMouse }) {
       if (kind && !(b & 64 && b & 2)) onMouse(kind, y - 1, x - 1);
       return "";
     });
-    if (typed) keys.write(typed);
+    if (!typed) return;
+    const startAt = typed.lastIndexOf("\x1b[200~");
+    const endAt = typed.lastIndexOf("\x1b[201~");
+    if (startAt > endAt) pasting = true;
+    else if (endAt > startAt) pasting = false;
+    keys.write(typed);
   };
   const onData = (chunk) => {
     clearTimeout(timer);
     const text = rest + decoder.write(chunk);
     rest = text === "\x1b" ? "" : text.match(CUT_OFF)?.[0] ?? ""; // alone, it is the escape key
     // Not every terminal marks dropped files as a paste.
-    if (/^(["']?\/|file:)[^\x1b\r\n]{4,}$/.test(text)) return pass(`\x1b[200~${text}\x1b[201~`);
+    if (!pasting && /^(["']?\/|file:)[^\x1b\r\n]{4,}$/.test(text)) return pass(`\x1b[200~${text}\x1b[201~`);
     pass(text.slice(0, text.length - rest.length));
     if (rest) timer = setTimeout(() => { const late = rest; rest = ""; pass(late); }, 30);
   };
   return {
     start() { stdin.setRawMode(true); stdin.resume(); stdin.on("data", onData); },
-    stop() { clearTimeout(timer); rest = ""; stdin.off("data", onData); stdin.setRawMode(false); stdin.pause(); },
+    stop() { clearTimeout(timer); rest = ""; pasting = false; stdin.off("data", onData); stdin.setRawMode(false); stdin.pause(); },
   };
 }
 

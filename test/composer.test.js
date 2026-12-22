@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { createEditor } from "../src/composer.js";
 
@@ -41,6 +42,33 @@ test("pasted newlines do not submit, and escape codes are stripped", () => {
   press(ed, "up");
   type(ed, "!");
   assert.equal(ed.text, "a\nb!\nc");
+});
+
+test("bracketed paste starting with a slash does not trigger command completion", () => {
+  const script = `
+    import { PassThrough } from "node:stream";
+    import { createComposer } from "./src/composer.js";
+    const fakeIn = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {} });
+    const fakeOut = Object.assign(new PassThrough(), { isTTY: true, rows: 24, columns: 80 });
+    Object.defineProperty(process, "stdin", { value: fakeIn });
+    Object.defineProperty(process, "stdout", { value: fakeOut });
+    const submitted = [];
+    const composer = createComposer({
+      footer: () => "",
+      menu: { open: false, lines: () => [], enter() {}, key: () => false },
+      placeholder: () => "",
+      onSubmit: (t) => submitted.push(t),
+      onCommand: (c) => submitted.push("cmd:" + c),
+      onQuit: () => submitted.push("quit"),
+    });
+    fakeIn.write("\\x1b[200~/s\\rhello\\x03\\x1b[201~\\r");
+    await new Promise((r) => setTimeout(r, 30));
+    composer.close({ keep: false });
+    process.stderr.write(JSON.stringify(submitted));
+  `;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stderr), ["/s\nhello"]);
 });
 
 test("emoji delete whole and count as two cells", () => {

@@ -137,6 +137,7 @@ export function createEditor() {
     fill: set,
     paint: (row) => mentions(row, (s) => files.paint(s, command)),
     get text() { return before + after; },
+    get pasting() { return pasting; },
     // Nothing further down to move to, in the text or in the history.
     get atBottom() { return !pasting && !after.includes("\n") && at === history.length; },
   };
@@ -254,6 +255,11 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
   };
   const onKey = (str, k) => {
     view.unselect();
+    if (editor.pasting) {
+      editor.key(str, k);
+      picked = null;
+      return refresh();
+    }
     if (k.name === "pageup" || k.name === "pagedown") {
       view.scroll(k.name === "pageup" ? view.page() : -view.page());
       return refresh();

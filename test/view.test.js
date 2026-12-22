@@ -65,6 +65,19 @@ test("mouse events are told apart from typing, even when cut in two", async () =
   assert.deepEqual(got.filter((x) => !x.includes(",")), ["a", "b", "up", "escape"]);
 });
 
+test("path-like chunks inside a bracketed paste are not wrapped again", async () => {
+  const stdin = Object.assign(new PassThrough(), { setRawMode() {} });
+  const got = [];
+  const input = createInput(stdin, { onKey: (str, k) => got.push(k.name ?? str), onMouse() {} });
+  input.start();
+  stdin.write("\x1b[200~line1\n");
+  stdin.write("/etc/hosts");
+  stdin.write("\nline3\x1b[201~");
+  await new Promise((r) => setTimeout(r, 30));
+  input.stop();
+  assert.deepEqual(got.filter((x) => x === "paste-start" || x === "paste-end"), ["paste-start", "paste-end"]);
+});
+
 test("copied messages come without the margin, the icons and the wrapping", () => {
   // as message() lays them out: marked where a line only goes on
   const view = createView();

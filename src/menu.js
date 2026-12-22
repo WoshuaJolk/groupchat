@@ -22,6 +22,7 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
   const items = [...names, SHARED];
   let open = false;
   let opened = false; // at least once
+  let pasting = false;
   let item = 0;
   let row = 0;
 
@@ -55,10 +56,16 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
   const naming = () => items[item] === SHARED && row === NAME_ROW;
   // Edits the name; false if the key is not one that types.
   const typeName = (k) => {
-    if (["left", "right", "paste-start", "paste-end"].includes(k.name)) return true;
+    if (k.name === "paste-start") { pasting = true; return true; }
+    if (k.name === "paste-end") { pasting = false; return true; }
+    if (["left", "right"].includes(k.name)) return true;
     const now = choices.name ?? "";
     let next;
-    if (k.name === "backspace") next = graphemes(now).slice(0, -1).join("");
+    if (pasting) {
+      const piece = clean(k.sequence ?? "").replace(/[\r\n[\]]/g, "");
+      if (!piece) return true;
+      next = graphemes((now + piece).trimStart()).slice(0, MAX_NAME).join("");
+    } else if (k.name === "backspace") next = graphemes(now).slice(0, -1).join("");
     else if (k.ctrl && k.name === "u") next = "";
     else if (!k.ctrl && !k.meta && k.sequence && !/[\x00-\x1f\x7f]/.test(k.sequence)) {
       next = graphemes((now + clean(k.sequence).replace(/[[\]]/g, "")).trimStart()).slice(0, MAX_NAME).join("");
@@ -86,6 +93,7 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
     else if (k.name === "up" && row > 0) row--;
     else {
       open = false;
+      pasting = false;
       return ["up", "escape", "return", "tab"].includes(k.name) || Boolean(k.ctrl);
     }
     return true;

@@ -110,6 +110,13 @@ test("a name is typed in place, and an agent's own name is refused", () => {
   type("claude");
   assert.match(menu.lines()[3], /taken/);
   assert.equal(userName(choices), undefined);
+  menu.key({ name: "u", ctrl: true });
+  menu.key({ name: "paste-start" });
+  type("Sam");
+  assert.equal(menu.key({ name: "return", sequence: "\r" }), true);
+  assert.equal(menu.open, true);
+  menu.key({ name: "paste-end" });
+  assert.equal(choices.name, "Sam");
   press(menu, "return");
   assert.equal(menu.open, false);
 });
