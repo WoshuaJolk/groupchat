@@ -46,19 +46,20 @@ export const saveShared = (key, value) => saveSettings({ ...loadSettings(), [key
 
 // All that is chosen in a chat, options included, for the version that carries on
 // after an update. Not kept in the room, where agents could change it. The
-// first process stays while updates replace the one that it started.
-const choicesFile = () => `${settingsFile()}.update-${process.env.GROUPCHAT_CHILD ? process.ppid : process.pid}`;
+// first process stays while updates replace the one that it started, so its id
+// tells whose they are. The next save drops them.
+const owner = () => (process.env.GROUPCHAT_CHILD ? process.ppid : process.pid);
 export function handOverChoices(choices) {
   try {
-    fs.mkdirSync(path.dirname(choicesFile()), { recursive: true });
-    fs.writeFileSync(choicesFile(), JSON.stringify(choices));
-  } catch { /* nothing can be saved here, so the menu changed nothing either */ }
+    saveSettings({ ...loadSettings(), update: { owner: owner(), choices } });
+  } catch { /* the menu could not save anything either */ }
 }
 export function takeOverChoices() {
   try {
-    const choices = JSON.parse(fs.readFileSync(choicesFile(), "utf8"));
-    fs.rmSync(choicesFile());
-    return choices;
+    const { update } = JSON.parse(fs.readFileSync(settingsFile(), "utf8"));
+    if (update?.owner !== owner()) return {};
+    saveSettings(loadSettings());
+    return update.choices;
   } catch {
     return {}; // from a version before this
   }

@@ -121,8 +121,8 @@ async function start(argv) {
   let result = await start(problem, room);
   while (result.fresh || result.open) result = await start("", result.open ?? null);
   if (!result.update) return result;
-  handOverChoices(choices);
   const note = await install();
+  handOverChoices(choices);
   // The new screen would cover it, so it is shown there.
   if (result.room) result.room.handOver({ ...result.room.takeOver(), note });
   else console.log(note);

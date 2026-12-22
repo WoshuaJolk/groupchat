@@ -60,7 +60,7 @@ test("checks turned back on in the menu stay on after an update, despite --yolo"
   await chat.until(() => said(room, "claude") === 2);
   assert.doesNotMatch(args(), /bypassPermissions/);
   assert.match(args(), /--model haiku/); // an option that was left alone
-  assert.deepEqual(fs.readdirSync(cwd).filter((f) => f.includes(".update-")), []);
+  assert.ok(!("update" in JSON.parse(fs.readFileSync(path.join(cwd, "settings.json"), "utf8"))));
   await chat.press("/quit", "enter");
   assert.deepEqual(await chat.exit, [0, null]);
 });
@@ -87,13 +87,20 @@ test("settings that cannot be read are reported, and not waited on", { timeout: 
   assert.deepEqual(await open(t, cwd, "settings").exit, [1, null]);
 });
 
-test("a settings folder that cannot be written to does not get in the way of an update", (t) => {
+test("choices are handed over in the settings file, if that can be written at all", (t) => {
   const was = process.env.GROUPCHAT_SETTINGS;
-  t.after(() => { if (was === undefined) delete process.env.GROUPCHAT_SETTINGS; else process.env.GROUPCHAT_SETTINGS = was; });
+  const folder = tmp();
+  t.after(() => {
+    fs.chmodSync(folder, 0o755);
+    if (was === undefined) delete process.env.GROUPCHAT_SETTINGS; else process.env.GROUPCHAT_SETTINGS = was;
+  });
   process.env.GROUPCHAT_SETTINGS = "/nonexistent/settings.json";
   handOverChoices({ skipPermissions: false });
   assert.deepEqual(takeOverChoices(), {});
-  process.env.GROUPCHAT_SETTINGS = path.join(tmp(), "settings.json");
+  const file = process.env.GROUPCHAT_SETTINGS = path.join(folder, "settings.json");
+  fs.writeFileSync(file, '{ "name": "Sam" }');
+  fs.chmodSync(folder, 0o555);
   handOverChoices({ skipPermissions: false });
   assert.deepEqual([takeOverChoices(), takeOverChoices()], [{ skipPermissions: false }, {}]);
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).name, "Sam");
 });
