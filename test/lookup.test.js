@@ -145,13 +145,19 @@ exec "${process.execPath}" -e '
       import { createMeters, loadAgent } from "./src/usage.js";
       const catalogs = {};
       const meters = createMeters(["codex", "claude"]);
+      meters.of("claude").quota = [{ used: 0.42, period: "this week" }];
       const codexEmail = await loadAgent("codex", { choices: { models: {}, efforts: {} }, catalogs, meters });
       const claudeEmail = await loadAgent("claude", { choices: { models: {}, efforts: {} }, catalogs, meters });
+      const afterLoad = meters.of("claude").quota.map((q) => Math.round(q.used * 100));
+      await meters.refresh("claude", "opus", { force: true });
+      const afterRefresh = meters.of("claude").quota.map((q) => Math.round(q.used * 100));
       console.log(JSON.stringify({
         codexEmail,
         claudeEmail,
         claudeModels: catalogs.claude.map((m) => m.id),
         codexQuota: meters.of("codex").quota,
+        afterLoad,
+        afterRefresh,
       }));
     `], { cwd: root, env, encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
@@ -160,6 +166,8 @@ exec "${process.execPath}" -e '
       claudeEmail: "old@example.com",
       claudeModels: ["opus"],
       codexQuota: [],
+      afterLoad: [42],
+      afterRefresh: [42],
     });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

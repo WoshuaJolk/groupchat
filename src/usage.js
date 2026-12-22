@@ -11,14 +11,15 @@ const FRESH_MS = 60_000;
 const period = (minutes) => (minutes >= 1440 ? (minutes === 10080 ? "this week" : `in ${Math.round(minutes / 1440)} days`)
   : `in ${Math.round(minutes / 60)} hours`);
 
-const parseCodexQuota = (rateLimits) => [rateLimits?.primary, rateLimits?.secondary].filter(Boolean).map((w) => ({
+const parseCodexQuota = (rateLimits) => (rateLimits ? [rateLimits.primary, rateLimits.secondary].filter(Boolean).map((w) => ({
   used: w.usedPercent / 100, period: period(w.windowDurationMins), resets: w.resetsAt && new Date(w.resetsAt * 1000),
-}));
+})) : null);
 
 const parseClaudeQuota = (answers, meter, model) => {
   const window = answers.get_context_usage?.rawMaxTokens;
   if (window) meter.windows[model] = window;
-  const limits = answers.get_usage?.rate_limits;
+  if (!answers.get_usage) return null;
+  const limits = answers.get_usage.rate_limits;
   return [[limits?.five_hour, 300], [limits?.seven_day, 10080]].filter(([w]) => w).map(([w, minutes]) => ({
     used: w.utilization / 100, period: period(minutes), resets: w.resets_at && new Date(w.resets_at),
   }));
@@ -55,7 +56,8 @@ export async function loadAgent(name, { choices, catalogs, meters, onUpdate = ()
         const list = parseClaudeCatalog(answers.initialize);
         catalogs.claude = list.length ? list : "failed";
         meter.checkedAt = Date.now();
-        meter.quota = parseClaudeQuota(answers, meter, want);
+        const quota = parseClaudeQuota(answers, meter, want);
+        if (quota) meter.quota = quota;
         onUpdate();
       }, async () => {
         meter.checkedAt = Date.now();
@@ -74,7 +76,8 @@ export async function loadAgent(name, { choices, catalogs, meters, onUpdate = ()
     const [email] = await Promise.all([
       askCodexAll([["account/read", {}], ["account/rateLimits/read"]]).then(([acc, limits]) => {
         meter.checkedAt = Date.now();
-        if (limits?.rateLimits) meter.quota = parseCodexQuota(limits.rateLimits);
+        const quota = parseCodexQuota(limits?.rateLimits);
+        if (quota) meter.quota = quota;
         onUpdate();
         return acc?.account?.email ?? null;
       }, () => { meter.checkedAt = Date.now(); onUpdate(); return null; }),
@@ -99,7 +102,10 @@ export function createMeters(names) {
       const meter = meters[name];
       if (!force && Date.now() - meter.checkedAt < FRESH_MS) return;
       meter.checkedAt = Date.now();
-      try { meter.quota = await QUOTAS[name](meter, model); } catch { /* keep the last reading */ }
+      try {
+        const quota = await QUOTAS[name](meter, model);
+        if (quota) meter.quota = quota;
+      } catch { /* keep the last reading */ }
     },
   };
 }
