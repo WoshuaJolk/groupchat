@@ -1,6 +1,6 @@
 {
   "name": "groupchat.sh",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Put Codex, Claude and Gemini on the same problem and let them talk it out in the terminal.",
   "license": "MIT",
   "homepage": "https://groupchat.sh",
