@@ -36,6 +36,7 @@ export async function install() {
   if (!isNewer(latest, version)) return `${version} is the latest`;
   // Into the folder it is already in: PREFIX/lib/node_modules/groupchat.sh
   const prefix = path.resolve(at(""), "../../..");
+  if (path.resolve(at("")) !== path.join(prefix, "lib/node_modules", name)) return failed; // as with npx
   const { status } = spawnSync("npm", ["install", "-g", "--prefix", prefix, `${name}@${latest}`, "--no-audit", "--no-fund"], { stdio: "ignore" });
   return status === 0 ? `updated to ${latest}` : failed;
 }
