@@ -25,3 +25,15 @@ test("each CLI's tools are understood", () => {
   assert.deepEqual([gemini("write_file", { Path: "b" }), gemini("run_command", { CommandLine: "ls" })], [{ kind: "edit", what: "b" }, { kind: "run", what: "ls" }]);
   assert.deepEqual(AGENTS.codex.parse({ type: "item.completed", item: { type: "file_change", changes: [{ path: "c" }] } }).actions, [{ kind: "edit", what: "c" }]);
 });
+
+test("browser use is recognised in each CLI", () => {
+  const input = { url: "http://localhost:3000" };
+  const actions = [
+    AGENTS.codex.parse({ type: "item.started", item: { type: "mcp_tool_call", server: "groupchat_browser", tool: "new_page", arguments: input } }),
+    AGENTS.claude.parse({ type: "assistant", message: { content: [{ type: "tool_use", name: "mcp__groupchat_browser__new_page", input }] } }),
+    AGENTS.gemini.parse({ step_update: { step_type: "tool", state: "ACTIVE", tool_name: "call_mcp_tool", tool_info: { parameters: { ServerName: "groupchat_browser", ToolName: "new_page", Arguments: input } } } }),
+  ].map((parsed) => parsed.actions.map((a) => describe(a)));
+  assert.deepEqual(actions, Array(3).fill(["browser http://localhost:3000"]));
+  const [click] = AGENTS.claude.parse({ type: "assistant", message: { content: [{ type: "tool_use", name: "mcp__groupchat_browser__take_screenshot", input: {} }] } }).actions;
+  assert.equal(describe(click), "browser take screenshot");
+});

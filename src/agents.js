@@ -3,7 +3,26 @@
 // context? }; for actions see activity.js.
 //
 // `compact` is { percent, window }: how full the context may get, and its size.
+import fs from "node:fs";
+import path from "node:path";
 import { toolKind } from "./activity.js";
+
+// Every agent gets a browser: Google's tools for a Chrome of its own, unseen and
+// with none of the user's logins. The folder is laid out as a plugin, which is
+// the only way to give agy a tool for one session.
+const BROWSER_DIR = path.join(import.meta.dirname, "browser");
+const BROWSER_CONFIG = path.join(BROWSER_DIR, ".agents/plugins/groupchat/mcp_config.json");
+const [[BROWSER, { command, args: browserArgs }]] = Object.entries(JSON.parse(fs.readFileSync(BROWSER_CONFIG, "utf8")).mcpServers);
+const browsing = (tool, input) => ({ kind: "browser", what: input?.url ?? tool.replace(/_/g, " ") });
+
+// Codex would otherwise control the user's own apps, and so their logins.
+const CODEX_BROWSER = [
+  ...["browser", "computer-use", "unified-computer-use"].map((name) => `plugins.${name}@openai-bundled.enabled=false`),
+  `mcp_servers.${BROWSER}.command=${JSON.stringify(command)}`,
+  `mcp_servers.${BROWSER}.args=${JSON.stringify(browserArgs)}`,
+  `mcp_servers.${BROWSER}.startup_timeout_sec=60`,
+  `mcp_servers.${BROWSER}.default_tools_approval_mode="approve"`,
+].flatMap((setting) => ["-c", setting]);
 
 // Codex may write in the project folder only, and use the internet like the others.
 const CODEX_SANDBOX = [
@@ -16,7 +35,7 @@ export const AGENTS = {
     bin: "codex",
     color: 36,
     command({ prompt, session, skipPermissions, model, effort, compact }) {
-      const args = ["exec", "--json", "--skip-git-repo-check"];
+      const args = ["exec", "--json", "--skip-git-repo-check", ...CODEX_BROWSER];
       if (skipPermissions) args.push("--dangerously-bypass-approvals-and-sandbox");
       else args.push(...CODEX_SANDBOX, "-c", 'approval_policy="never"');
       if (model) args.push("-m", model);
@@ -29,6 +48,7 @@ export const AGENTS = {
       if (e.type === "thread.started") return { session: e.thread_id };
       if (e.type === "item.started" && e.item?.type === "command_execution") return { actions: [{ kind: "run", what: e.item.command }] };
       if (e.type === "item.started" && e.item?.type === "web_search") return { actions: [{ kind: "search", what: "the web" }] };
+      if (e.type === "item.started" && e.item?.type === "mcp_tool_call" && e.item.server === BROWSER) return { actions: [browsing(e.item.tool, e.item.arguments)] };
       if (e.type === "item.completed" && e.item?.type === "file_change") {
         return { actions: (e.item.changes ?? []).map((c) => ({ kind: "edit", what: c.path })) };
       }
@@ -53,7 +73,7 @@ export const AGENTS = {
         args.push("--autocompact", String(Math.max(100_000, Math.min(window, compact.window))));
       }
       if (session) args.push("--resume", session);
-      args.push("--allowedTools", "Bash(groupchat:*)");
+      args.push("--mcp-config", BROWSER_CONFIG, "--allowedTools", "Bash(groupchat:*)", `mcp__${BROWSER}`);
       return { args, stdin: this.message(prompt) };
     },
     message: (prompt) => JSON.stringify({ type: "user", message: { role: "user", content: prompt } }),
@@ -67,6 +87,7 @@ export const AGENTS = {
         const tools = (e.message?.content ?? []).filter((c) => c.type === "tool_use");
         if (tools.length) {
           out.actions = tools.map((t) => (t.name === "Bash" ? { kind: "run", what: t.input?.command ?? "" }
+            : t.name.startsWith(`mcp__${BROWSER}__`) ? browsing(t.name.split("__")[2], t.input)
             : { kind: toolKind(t.name), what: t.input?.file_path ?? t.input?.pattern ?? t.input?.query ?? t.name }));
         }
       }
@@ -86,7 +107,7 @@ export const AGENTS = {
     command({ prompt, session, skipPermissions, model, effort, compact }) {
       // --no-server: a shared server would not carry this process's environment,
       // which is how the agent's shell knows its room and name.
-      const args = ["--no-server", "--output-format", "stream-json"];
+      const args = ["--no-server", "--output-format", "stream-json", "--add-dir", BROWSER_DIR];
       if (skipPermissions) args.push("--dangerously-skip-permissions");
       else args.push("--mode", "auto");
       if (model) args.push("--model", model);
@@ -102,6 +123,7 @@ export const AGENTS = {
       if (step?.step_type === "tool" && step.state === "ACTIVE") {
         const p = step.tool_info?.parameters ?? {};
         out.actions = [p.CommandLine ? { kind: "run", what: p.CommandLine }
+          : p.ServerName === BROWSER ? browsing(p.ToolName, p.Arguments)
           : { kind: toolKind(step.tool_name), what: p.Path ?? p.TargetFile ?? p.AbsolutePath ?? step.tool_name }];
       }
       // agy does not say how large the window is, only how much is in it.

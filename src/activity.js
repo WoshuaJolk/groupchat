@@ -1,5 +1,5 @@
 // What agents do between messages, as { kind, what }: "run" a command, "read"
-// or "edit" a file, "search", or use some other "tool".
+// or "edit" a file, "search", use the "browser" or some other "tool".
 import path from "node:path";
 
 const KINDS = [

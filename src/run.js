@@ -355,7 +355,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
       setup,
       hidden: () => !checked && !names.some((n) => status[n] === "on"),
       working: (width) => style.working(active(), frame, width),
-      placeholder: () => (room ? "message everyone" : "what should they work on?"),
+      placeholder: () => (room ? "message everyone or @ an agent" : "what should they work on?"),
       onSubmit: (text) => {
         if (!room) return firstMessage(text);
         paused = false;

@@ -131,6 +131,14 @@ test("codex writes only in the project, with internet access, unless checks are 
   assert.match(argsOf(cwd, "codex"), /sandbox_mode="workspace-write".*network_access=true/);
 });
 
+test("every agent gets a clean browser, and codex no control of the user's apps", () => {
+  const cwd = tmp();
+  session(cwd, "ok", "--yolo");
+  assert.match(argsOf(cwd, "codex"), /plugins\.unified-computer-use@openai-bundled\.enabled=false.*mcp_servers\.groupchat_browser\.args=.*--isolated/);
+  assert.match(argsOf(cwd, "claude"), /--mcp-config \S+mcp_config\.json/);
+  assert.match(argsOf(cwd, "gemini"), /--add-dir \S+browser/);
+});
+
 test("a missing CLI is noted and the others carry on", () => {
   const cwd = tmp();
   const bin = tmp();
