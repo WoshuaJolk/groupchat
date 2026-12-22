@@ -197,6 +197,20 @@ test("resume continues the latest conversation with the same agents", () => {
   assert.match(session(tmp(), "ok", "--resume").stderr, /no conversations to resume/);
 });
 
+test("a new message resumes a chat that was paused before updating", () => {
+  const cwd = tmp();
+  const room = Room.create(cwd, { problem: "first question", agents: ["codex"] });
+  room.post("codex", "first answer");
+  fs.writeFileSync(room.sessionFile("codex"), "s-codex");
+  room.handOver({ paused: true });
+
+  const r = spawnSync(BIN, ["--resume", "second question"], {
+    cwd, env: env({ STUB_MODE: "ok" }), encoding: "utf8", input: "", timeout: 2500,
+  });
+  assert.equal(r.status, 0, r.error?.message ?? r.stdout + r.stderr);
+  assert.deepEqual(room.messages().map((m) => m.text), ["first answer", "second question", "answer from codex"]);
+});
+
 test("versions compare by number", () => {
   assert.deepEqual([isNewer("0.10.0", "0.9.0"), isNewer("0.1.0", "0.1.0"), isNewer("0.1.0", "0.2.0")], [true, false, false]);
 });

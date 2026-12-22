@@ -442,7 +442,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   }
   // Whoever was working when it was updated has carried on meanwhile.
   const handover = resumed ? room.takeOver() : {};
-  paused = Boolean(handover.paused);
+  paused = Boolean(handover.paused) && !problem;
   if (handover.note) composer?.flash(handover.note, 4000);
   for (const seat of seats) if (handover.running?.[seat.name]) startTurn(seat, null, handover.running[seat.name]);
   const others = (seat) => names.filter((n) => n !== seat.name && status[n] === "on");
