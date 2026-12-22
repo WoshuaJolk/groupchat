@@ -86,6 +86,17 @@ test("the time limit stops hung agents", () => {
   assert.match(r.stdout, /time limit/);
 });
 
+test("the time limit stops background jobs after their agents finish", () => {
+  const cwd = tmp();
+  const r = session(cwd, "background", "--agents", "codex", "--minutes", "0.025");
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /time limit/);
+  const room = Room.latest(cwd);
+  assert.deepEqual(jobs(room), []);
+  assert.ok(room.messages().some((m) => m.text === "answer from codex"));
+  assert.ok(!room.messages().some((m) => m.kind === "job"));
+});
+
 const SKIP_FLAGS = {
   codex: "--dangerously-bypass-approvals-and-sandbox",
   claude: "bypassPermissions",

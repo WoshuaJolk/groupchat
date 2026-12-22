@@ -475,7 +475,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     await new Promise((r) => setTimeout(r, POLL_MS));
     flush();
     if (stopReason) break;
-    if (!interactive && Date.now() > deadline && seats.some((s) => s.child)) {
+    if (!interactive && Date.now() > deadline && (seats.some((s) => s.child) || jobs(room).length)) {
       stop(`time limit of ${minutes} minutes reached`);
       break;
     }
