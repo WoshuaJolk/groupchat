@@ -99,10 +99,10 @@ test("the time limit stops background jobs after their agents finish", () => {
   assert.ok(!room.messages().some((m) => m.kind === "job"));
 });
 
-test("stop pauses a message queued before an agent starts its turn", { timeout: 12_000 }, async (t) => {
+test("stop pauses queued turns and leaves an idle chat alone", { timeout: 12_000 }, async (t) => {
   const cwd = tmp();
   const child = spawn(process.execPath, ["--import", path.join(root, "test/stubs/terminal.js"), BIN, "--agents", "codex", "first question"], {
-    cwd, env: env({ STUB_MODE: "ok", CODEX_HOME: cwd }), stdio: ["pipe", "ignore", "pipe"],
+    cwd, env: { ...env({ STUB_MODE: "ok", CODEX_HOME: cwd }), GROUPCHAT_CHILD: "2" }, stdio: ["pipe", "ignore", "pipe"],
   });
   const exit = once(child, "exit");
   t.after(async () => { child.kill(); await exit; });
@@ -128,8 +128,11 @@ test("stop pauses a message queued before an agent starts its turn", { timeout: 
   assert.deepEqual(transcript(), stopped);
   child.stdin.write("third question\r");
   await waitFor((messages) => replies(messages) === 2);
-  child.stdin.write("/quit\r");
-  assert.deepEqual(await exit, [0, null], stderr);
+  await delay(500);
+  child.stdin.write("/stop\r/update\r");
+  const [, signal] = await exit;
+  assert.equal(signal, null, stderr);
+  assert.equal(Room.latest(cwd).takeOver().paused, false);
 });
 
 const SKIP_FLAGS = {
