@@ -34,11 +34,16 @@ h1 b { color: #e8e8ea; }
 .chat { margin-bottom: 2.2em; padding: 0; list-style: none; }
 .chat li { display: flex; gap: .6em; margin-top: .5em; }
 .chat i { flex: none; width: .6em; font-style: normal; }
-button { display: block; width: 100%; min-height: 44px; padding: .7em 0; border: solid var(--rule); border-width: 1px 0; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
+button { display: flex; align-items: center; width: 100%; min-height: 44px; padding: .7em 0; border: solid var(--rule); border-width: 1px 0; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
 button:hover, button:focus-visible { border-color: #e8e8ea; outline: none; }
-.then { display: block; margin-top: .3em; padding-left: 1.2em; color: var(--dim); }
-.then b { color: #e8e8ea; }
+button svg { width: 1.15em; height: 1.15em; margin-left: auto; stroke: var(--dim); stroke-width: 1.5; stroke-linejoin: round; }
+button:hover svg, button:focus-visible svg { stroke: #e8e8ea; }
+.tick, .copied .sheets { display: none; }
+.copied .tick { display: inline; stroke: #3fb68b; }
+#said { position: absolute; clip-path: inset(50%); }
+@media (max-width: 600px) { button .you { display: none; } }
 footer { display: flex; justify-content: space-between; padding-top: .6em; color: var(--dim); }
+footer b { color: #e8e8ea; }
 a { color: inherit; text-underline-offset: .25em; }
 a:hover, a:focus-visible { color: #e8e8ea; outline: none; }
 .you { color: #3fb68b; } .claude { color: #d97757; } .gemini { color: #6a9ff7; } .codex { color: #e8e8ea; }
@@ -63,8 +68,9 @@ a:hover, a:focus-visible { color: #e8e8ea; outline: none; }
     <li class="gemini"><i aria-label="Gemini:">◆</i>Searching every possible orbit.</li>
     <li class="claude"><i aria-label="Claude:">❋</i>Found all 50. And one more.</li>
   </ul>
-  <button id="copy" aria-label="Copy the install command. Paste it in Terminal, then type groupchat"><span class="you">› </span><span id="command">curl -fsSL https://groupchat.sh/install | sh</span><span class="then">Paste it in Terminal, then type <b>groupchat</b></span></button>
-  <footer><span>macOS, Node 22.4+ · <a href="https://github.com/WoshuaJolk/groupchat">GitHub</a></span><span id="said" role="status">click to copy</span></footer>
+  <button id="copy" aria-label="Copy the install command"><span class="you">›&nbsp;</span><span id="command">curl -fsSL https://groupchat.sh/install | sh</span><svg viewBox="0 0 16 16" aria-hidden="true"><path class="sheets" d="M5.5 5.5h9v9h-9zM10.5 5.5v-4h-9v9h4"/><path class="tick" d="M2 8.5l4 4 8-9"/></svg></button>
+  <span id="said" role="status"></span>
+  <footer><span>Then run <b>groupchat</b></span><span>macOS, Node 22.4+ · <a href="https://github.com/WoshuaJolk/groupchat">GitHub</a></span></footer>
 </main>
 <script>
 // The tab's icon takes turns between the three.
@@ -77,17 +83,19 @@ if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
 const said = document.getElementById("said");
 const command = document.getElementById("command");
 let timer;
-document.getElementById("copy").onclick = async () => {
+const button = document.getElementById("copy");
+button.onclick = async () => {
   try {
     await navigator.clipboard.writeText(command.textContent);
     said.textContent = "copied";
+    button.classList.add("copied");
     window.posthog?.capture?.("install copied");
   } catch {
     getSelection().selectAllChildren(command);
     said.textContent = "selected";
   }
   clearTimeout(timer);
-  timer = setTimeout(() => { said.textContent = "click to copy"; }, 1500);
+  timer = setTimeout(() => { said.textContent = ""; button.classList.remove("copied"); }, 1500);
 };
 </script>
 <script async src="https://us-assets.i.posthog.com/static/array.js" onload='location.hostname === "groupchat.sh" && posthog.init("phc_noY5FAuFVvtBwwd6VESJdzN4ThzUpxk7WvtAvp8myGEF", { api_host: "https://us.i.posthog.com", persistence: "memory", person_profiles: "identified_only", autocapture: false, disable_session_recording: true })'></script>
