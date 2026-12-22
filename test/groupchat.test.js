@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { isNewer } from "../src/update.js";
 import { kickoff } from "../src/prompt.js";
 import { jobs, killJobs, startJob } from "../src/jobs.js";
@@ -95,6 +97,39 @@ test("the time limit stops background jobs after their agents finish", () => {
   assert.deepEqual(jobs(room), []);
   assert.ok(room.messages().some((m) => m.text === "answer from codex"));
   assert.ok(!room.messages().some((m) => m.kind === "job"));
+});
+
+test("stop pauses a message queued before an agent starts its turn", { timeout: 12_000 }, async (t) => {
+  const cwd = tmp();
+  const child = spawn(process.execPath, ["--import", path.join(root, "test/stubs/terminal.js"), BIN, "--agents", "codex", "first question"], {
+    cwd, env: env({ STUB_MODE: "ok", CODEX_HOME: cwd }), stdio: ["pipe", "ignore", "pipe"],
+  });
+  const exit = once(child, "exit");
+  t.after(async () => { child.kill(); await exit; });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => { stderr += chunk; });
+  const transcript = () => Room.latest(cwd)?.messages().map((m) => m.text) ?? [];
+  const replies = (messages) => messages.filter((m) => m === "answer from codex").length;
+  const waitFor = async (condition) => {
+    for (let i = 0; i < 100; i++) {
+      const messages = transcript();
+      if (condition(messages)) return messages;
+      await delay(50);
+    }
+    assert.fail(stderr || JSON.stringify(transcript()));
+  };
+
+  await waitFor((messages) => replies(messages) === 1);
+  await delay(500); // let the stub finish the turn in which it replied
+  child.stdin.write("second question\r/stop\r");
+  const stopped = await waitFor((messages) => messages.includes("everyone stopped") || replies(messages) > 1);
+  assert.deepEqual(stopped, ["answer from codex", "second question", "everyone stopped"]);
+  await delay(400);
+  assert.deepEqual(transcript(), stopped);
+  child.stdin.write("third question\r");
+  await waitFor((messages) => replies(messages) === 2);
+  child.stdin.write("/quit\r");
+  assert.deepEqual(await exit, [0, null], stderr);
 });
 
 const SKIP_FLAGS = {

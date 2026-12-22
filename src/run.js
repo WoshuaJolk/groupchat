@@ -224,8 +224,9 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   const stop = (reason) => { stopReason ??= reason; };
   // Cut everyone's turn short but stay open. They keep what they had done.
   const halt = (why) => {
-    if (!seats.some((s) => s.child || s.next) && !jobs(room).length) return;
+    const hadWork = seats.some((s) => s.child || s.next || (!paused && present(s) && hasMail(s))) || jobs(room).length;
     paused = true;
+    if (!hadWork) return;
     killJobs(room);
     for (const seat of seats) { seat.next = null; seat.halted = Boolean(seat.child); }
     const cut = seats.filter((s) => s.child).map((s) => [s, s.child]);
