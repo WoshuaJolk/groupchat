@@ -111,8 +111,8 @@ async function start(argv) {
   if (!(compactAt >= 10 && compactAt <= 95)) throw new Error("--compact-at wants a number from 10 to 95");
   const choices = { models, efforts, compactAt, skipPermissions: o.yolo ?? o["dangerously-skip-permissions"] ?? settings.skipPermissions, browser: settings.browser, name: settings.name, off: o.agents ? [] : settings.off };
   // After an update the same options are passed again, but what was changed in
-  // the menu since then counts.
-  if (process.env.GROUPCHAT_CHILD) Object.assign(choices, takeOverChoices());
+  // the menu since then counts. If that got lost, --yolo alone is not enough.
+  if (process.env.GROUPCHAT_CHILD) Object.assign(choices, takeOverChoices() ?? { skipPermissions: choices.skipPermissions && settings.skipPermissions });
   const start = (problem, room) => run({
     problem, room, names: teamFor(room), cwd, choices, verbose: o.verbose,
     maxTurns: positive(o["max-turns"], "--max-turns"),

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
@@ -96,11 +96,24 @@ test("choices are handed over in the settings file, if that can be written at al
   });
   process.env.GROUPCHAT_SETTINGS = "/nonexistent/settings.json";
   handOverChoices({ skipPermissions: false });
-  assert.deepEqual(takeOverChoices(), {});
+  assert.equal(takeOverChoices(), null);
   const file = process.env.GROUPCHAT_SETTINGS = path.join(folder, "settings.json");
   fs.writeFileSync(file, '{ "name": "Sam" }');
   fs.chmodSync(folder, 0o555);
   handOverChoices({ skipPermissions: false });
-  assert.deepEqual([takeOverChoices(), takeOverChoices()], [{ skipPermissions: false }, {}]);
+  assert.deepEqual([takeOverChoices(), takeOverChoices()], [{ skipPermissions: false }, null]);
   assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).name, "Sam");
+});
+
+test("--yolo passed on by an update does not count if the choices got lost", () => {
+  const cwd = tmp();
+  const env = { ...process.env, PATH: `${path.join(root, "test/stubs")}:${process.env.PATH}`, STUB_MODE: "ok", GROUPCHAT_SETTINGS: path.join(cwd, "settings.json") };
+  for (const name of ["ROOM", "AGENT", "SCREEN"]) delete env[`GROUPCHAT_${name}`];
+  const args = (extra) => {
+    spawnSync(path.join(root, "bin/groupchat"), ["-a", "claude", "--yolo", "hello"], { cwd, env: { ...env, ...extra }, input: "", timeout: 20_000 });
+    return fs.readFileSync(path.join(Room.latest(cwd).dir, "args-claude"), "utf8");
+  };
+  assert.doesNotMatch(args({ GROUPCHAT_CHILD: "2" }), /bypassPermissions/);
+  fs.writeFileSync(path.join(cwd, "settings.json"), '{ "skipPermissions": true }');
+  assert.match(args({ GROUPCHAT_CHILD: "2" }), /bypassPermissions/);
 });

@@ -54,14 +54,15 @@ export function handOverChoices(choices) {
     saveSettings({ ...loadSettings(), update: { owner: owner(), choices } });
   } catch { /* the menu could not save anything either */ }
 }
+// Null if they are not there, as from a version before this.
 export function takeOverChoices() {
   try {
     const { update } = JSON.parse(fs.readFileSync(settingsFile(), "utf8"));
-    if (update?.owner !== owner()) return {};
+    if (update?.owner !== owner()) return null;
     saveSettings(loadSettings());
     return update.choices;
   } catch {
-    return {}; // from a version before this
+    return null;
   }
 }
 
