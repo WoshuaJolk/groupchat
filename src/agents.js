@@ -26,6 +26,8 @@ const codexBrowser = (dir) => {
 const CODEX_SANDBOX = [
   'sandbox_mode="workspace-write"',
   "sandbox_workspace_write.network_access=true",
+  // Without a Windows sandbox, Codex refuses every command there.
+  ...(process.platform === "win32" ? ['windows.sandbox="mxc"'] : []),
 ].flatMap((setting) => ["-c", setting]);
 
 export const AGENTS = {

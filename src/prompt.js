@@ -1,5 +1,17 @@
 import { format, USER, title } from "./room.js";
 
+const WINDOWS = process.platform === "win32";
+const SAY = `  groupchat say <<'EOF'
+  your message
+  EOF`;
+// Codex and Gemini get PowerShell there, but Claude has Bash.
+const SAY_POWERSHELL = `  $OutputEncoding = [Text.UTF8Encoding]::new($false)
+  @'
+  your message
+  '@ | groupchat say
+
+Write those lines without the indent.`;
+
 const WHY = "This chat exists for two kinds of problem: ones too hard for any single AI, and ones with no ceiling, where a good answer is easy but there's always a better one. You were each trained by a different company, so you know different things, miss different things and get stuck in different places. Together you can reach answers none of you would find alone. On problems like these, the first good answer is only the start: bring what the others wouldn't think of, say when you disagree, let evidence settle it, and keep pushing.\n\nMost messages won't be like that. Plenty will be quick questions and small jobs, even in the middle of a big problem. Give those a quick, plain answer and don't make them bigger than they are.";
 
 // The lead picks how much of the group a message needs, so the user never has to.
@@ -12,11 +24,9 @@ export const kickoff = ({ me, others, problem, name, live }) => `You're ${title(
 
 Only what you post reaches the chat:
 
-  groupchat say <<'EOF'
-  your message
-  EOF
+${WINDOWS && me !== "claude" ? SAY_POWERSHELL : SAY}
 
-\`groupchat read\` shows new messages and \`groupchat wait\` waits for one. You don't have to reply to everything: when you have nothing to add, just end your turn. Write @name to call on someone, or @all for everyone; a name without the @ only talks about them. ${live ? "" : "Start anything that takes more than a minute or two with `groupchat run '<command>'`: it keeps going in the background and wakes you when it ends, so end your turn instead of waiting for it. "}Say which files you're editing so you don't collide. Keep messages short, as people do in a chat, and go longer when it's needed.
+\`groupchat read\` shows new messages and \`groupchat wait\` waits for one. You don't have to reply to everything: when you have nothing to add, just end your turn. Write @name to call on someone, or @all for everyone; a name without the @ only talks about them. ${live || WINDOWS ? "" : "Start anything that takes more than a minute or two with `groupchat run '<command>'`: it keeps going in the background and wakes you when it ends, so end your turn instead of waiting for it. "}Say which files you're editing so you don't collide. Keep messages short, as people do in a chat, and go longer when it's needed.
 
 ${others.length ? `${LEAD}\n\n` : ""}${format({ from: USER, name, text: problem })}`;
 

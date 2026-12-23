@@ -18,6 +18,7 @@ const owner = process.env.GROUPCHAT_CHILD ? process.ppid : process.pid;
 const socket = path.join(os.tmpdir(), `groupchat-${owner}.sock`);
 
 export function browserFor(which, room, who) {
+  if (process.platform === "win32") return windowsBrowser(room, who);
   if (which !== "yours") return SEPARATE;
   const dir = path.join(room.dir, `browser-${who}`);
   const { command, args } = browserServer(SEPARATE);
@@ -27,6 +28,15 @@ export function browserFor(which, room, who) {
   fs.writeFileSync(browserConfig(dir), JSON.stringify({
     mcpServers: { [BROWSER]: { command: process.execPath, args: [path.join(SEPARATE, "bridge.js"), socket, String(owner), who, ...server] } },
   }));
+  return dir;
+}
+
+// Windows can only start npx through cmd. The user's own Chrome is not supported there yet.
+function windowsBrowser(room, who) {
+  const dir = path.join(room.dir, `browser-${who}`);
+  const { command, args } = browserServer(SEPARATE);
+  fs.cpSync(path.join(SEPARATE, PLUGIN), path.join(dir, PLUGIN), { recursive: true });
+  fs.writeFileSync(browserConfig(dir), JSON.stringify({ mcpServers: { [BROWSER]: { command: "cmd", args: ["/c", command, ...args] } } }));
   return dir;
 }
 
