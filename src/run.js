@@ -527,7 +527,9 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   // Whoever was working when it was updated has carried on meanwhile.
   const handover = resumed ? room.takeOver() : {};
   paused = Boolean(handover.paused) && !problem;
-  if (handover.note) composer?.flash(handover.note, 4000);
+  // A command to type stays in the chat. The rest is only in passing.
+  if (handover.note?.startsWith("update with")) out(style.dim(`· ${handover.note}`));
+  else if (handover.note) composer?.flash(handover.note, 4000);
   for (const seat of seats) if (handover.running?.[seat.name]) startTurn(seat, null, handover.running[seat.name]);
   const others = (seat) => names.filter((n) => n !== seat.name && (status[n] === undefined || status[n] === "on"));
   const opening = (seat) => kickoff({ me: seat.name, others: others(seat), live: AGENTS[seat.name].live, problem: topic, name: userName(choices) });

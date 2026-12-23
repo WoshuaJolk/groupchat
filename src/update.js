@@ -27,6 +27,22 @@ export async function updateAvailable() {
   return Boolean(latest) && isNewer(latest, version);
 }
 
+// How to update the copy in this folder: what to run, or only what to tell the
+// user to. Null if it was not installed to stay, as with npx.
+export function updater(folder, latest) {
+  const up = (n) => path.resolve(folder, "../".repeat(n));
+  // npm and Bun put the new version into the folder it is already in.
+  if (folder === path.join(up(3), "lib/node_modules", name)) {
+    return { run: ["npm", "install", "-g", "--prefix", up(3), `${name}@${latest}`, "--no-audit", "--no-fund"] };
+  }
+  if (folder === path.join(up(4), "install/global/node_modules", name)) {
+    return { run: ["bun", "add", "-g", `${name}@${latest}`], env: { BUN_INSTALL: up(4) }, tell: `bun add -g ${name}@latest` };
+  }
+  // pnpm gives each version its own, so starting again here would bring back the old one.
+  if (/[/\\]\.?pnpm[/\\]/.test(folder)) return { tell: `pnpm add -g ${name}@latest` };
+  return null;
+}
+
 // Resolves with what came of it, in a few words.
 export async function install() {
   const failed = `couldn't update, still on ${version}`;
@@ -34,11 +50,9 @@ export async function install() {
   const latest = await newest();
   if (!latest) return failed;
   if (!isNewer(latest, version)) return `${version} is the latest`;
-  // Into the folder it is already in: PREFIX/lib/node_modules/groupchat.sh
-  const prefix = path.resolve(at(""), "../../..");
-  if (path.resolve(at("")) !== path.join(prefix, "lib/node_modules", name)) return failed; // as with npx
-  const { status } = spawnSync("npm", ["install", "-g", "--prefix", prefix, `${name}@${latest}`, "--no-audit", "--no-fund"], { stdio: "ignore" });
-  return status === 0 ? `updated to ${latest}` : failed;
+  const { run, env, tell } = updater(path.resolve(at("")), latest) ?? {};
+  if (run && spawnSync(run[0], run.slice(1), { stdio: "ignore", env: { ...process.env, ...env } }).status === 0) return `updated to ${latest}`;
+  return tell ? `update with: ${tell}` : failed;
 }
 
 // The first process stays and starts each new version in turn, so that updating

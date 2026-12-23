@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { isNewer } from "../src/update.js";
+import { isNewer, updater } from "../src/update.js";
 import { kickoff } from "../src/prompt.js";
 import { jobs, killJobs, startJob } from "../src/jobs.js";
 import { Room } from "../src/room.js";
@@ -562,4 +562,17 @@ test("jobs can be stopped, all of them or one agent's", async () => {
   const gone = ({ pid }) => { try { process.kill(-pid, 0); return false; } catch { return true; } };
   for (let i = 0; i < 50 && ![a, b].every(gone); i++) await new Promise((r) => setTimeout(r, 100));
   assert.ok([a, b].every(gone));
+});
+
+test("it updates with whatever installed it", () => {
+  const how = (folder) => updater(folder, "9.9.9");
+  assert.deepEqual(how("/usr/local/lib/node_modules/groupchat.sh").run.slice(0, 6), ["npm", "install", "-g", "--prefix", "/usr/local", "groupchat.sh@9.9.9"]);
+  const bun = how("/home/me/.bun/install/global/node_modules/groupchat.sh");
+  assert.deepEqual(bun.run, ["bun", "add", "-g", "groupchat.sh@9.9.9"]);
+  assert.deepEqual(bun.env, { BUN_INSTALL: "/home/me/.bun" });
+  // Its old and new layouts. Neither can be started again in place.
+  for (const folder of ["/home/me/.local/share/pnpm/global/5/.pnpm/groupchat.sh@0.1.2/node_modules/groupchat.sh", "/Users/me/Library/pnpm/store/v11/links/@/groupchat.sh/0.1.2/7e44/node_modules/groupchat.sh"]) {
+    assert.deepEqual(how(folder), { tell: "pnpm add -g groupchat.sh@latest" });
+  }
+  assert.equal(how("/home/me/.npm/_npx/1a2b/node_modules/groupchat.sh"), null);
 });
