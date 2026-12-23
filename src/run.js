@@ -487,7 +487,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     // The header's dots hop until the first message; then it is whoever is working.
     let before = "";
     timer = setInterval(() => {
-      frame = (frame + 1) % style.TYPING_FRAMES;
+      frame++;
       if (!room) return composer.touchUp(style.typingAt, style.typing({ names, status, frame }));
       const now = active().map((s) => s.name + s.state).join();
       if (now !== before) composer.refresh();

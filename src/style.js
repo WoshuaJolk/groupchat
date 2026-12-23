@@ -147,16 +147,24 @@ const lasting = (ms) => {
   return minutes < 1 ? "" : minutes < 100 ? `${minutes}m` : minutes < 6000 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
 };
 
+// Grey text with a light passing over it, in the agent's colour. `at` is the letter it is on.
+const glint = (who, text, at) => {
+  const grey = blend(base, [128, 128, 128], 0.9);
+  const light = theme[who].color ? rgb(theme[who].color) : base;
+  return [...text].map((c, i) => sgr(fg(blend(grey, light, Math.max(0, 1 - Math.abs(i - at) / 2.5))), c)).join("");
+};
+
 // Who is active, as in a group chat. Hopping dots, each a little out of step, are
 // for those about to reply; it says so if they are at work, or only have
-// a background job going, and for how long. All are as wide, so that nobody moves the others.
+// a background job going, and for how long. A light passes over those words, slower for a job. All are as wide, so that nobody moves the others.
 // The latest thing any of them did goes on the right, and away after a while.
 const LINGER_MS = 5000;
 const STATE_WIDTH = 7;
 export function working(seats, frame, width, now = Date.now()) {
   const states = seats.map(({ name, state, since }, i) => {
-    if (state === "job") return [name, dim(`job ${lasting(now - since)}`.trim())];
-    if (state === "working") return [name, dim("working")];
+    // From just before the first letter to just after the last, then a pause.
+    if (state === "job") return [name, glint(name, `job ${lasting(now - since)}`.trim(), ((frame / 2 + 12 - i * 2) % 12) - 2)];
+    if (state === "working") return [name, glint(name, "working", ((frame + 12 - i * 2) % 12) - 2)];
     const up = (frame + TYPING_FRAMES - i * 2) % TYPING_FRAMES;
     return [name, [0, 1, 2].map((dot) => draw(name, { text: dot === up ? "⠛" : "⠶" })).join(" ")];
   }).map(([name, text]) => `${icon(name)} ${text}${" ".repeat(Math.max(0, STATE_WIDTH - widthOf(text)))}`);
