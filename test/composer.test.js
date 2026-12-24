@@ -114,6 +114,119 @@ test("dragging to an edge and holding there scrolls on, and copies it all", () =
   assert.deepEqual(down, Array.from({ length: 19 }, (_, i) => `m${i + 2}`));
 });
 
+test("dragging over the input selects, to delete, replace or leave", () => {
+  const ed = createEditor();
+  const over = (from, to) => { ed.view(20); ed.press(...from); ed.drag(...to); ed.release(); };
+  type(ed, "hello brave world");
+  over([0, 6], [0, 10]);
+  assert.equal(ed.selection, "brave");
+  assert.deepEqual(ed.view(20).picked, [[6, 11]]);
+  type(ed, "new");
+  assert.equal(ed.text, "hello new world");
+  assert.equal(ed.selection, "");
+  over([0, 8], [0, 5]); // backwards
+  assert.equal(ed.selection, " new");
+  press(ed, "backspace");
+  assert.equal(ed.text, "hello world");
+  over([0, 0], [0, 4]);
+  press(ed, "left");
+  type(ed, ">");
+  assert.equal(ed.text, ">hello world");
+  over([0, 1], [0, 5]);
+  press(ed, "paste-start");
+  type(ed, "bye");
+  press(ed, "paste-end");
+  assert.equal(ed.text, ">bye world");
+  over([0, 5], [0, 5]);
+  press(ed, "delete");
+  assert.equal(ed.text, ">bye orld");
+  ed.view(20);
+  ed.press(0, 5); // only a click
+  ed.release();
+  assert.equal(ed.selection, "");
+  type(ed, "w");
+  assert.equal(ed.text, ">bye world");
+  over([0, 0], [0, 50]);
+  assert.equal(press(ed, "return"), ">bye world");
+  assert.equal(ed.selection, "");
+});
+
+test("the input's selection goes over wrapped rows, new lines and emoji", () => {
+  const ed = createEditor();
+  type(ed, "hello there this");
+  press(ed, "enter");
+  ed.key("👩‍💻", { sequence: "👩‍💻" });
+  type(ed, "ab");
+  assert.deepEqual(ed.view(11).rows, ["hello there", "this", "👩‍💻ab"]);
+  ed.press(0, 6);
+  ed.drag(2, 1); // the emoji's second cell
+  assert.equal(ed.selection, "there this\n👩‍💻");
+  assert.deepEqual(ed.view(11).picked.map(([a, b]) => b > a), [true, true, true]);
+  assert.deepEqual(ed.view(11).picked[2], [0, 2]);
+  ed.press(1, 9); // past the end of a row is the end of that row
+  type(ed, "!");
+  assert.equal(ed.text, "hello there this!\n👩‍💻ab");
+});
+
+test("a click leaves the rows of a long input where they are, and holding past them scrolls", () => {
+  const ed = createEditor();
+  for (let i = 0; i < 12; i++) { type(ed, `m${i}`); if (i < 11) press(ed, "enter"); }
+  assert.equal(ed.view(20).rows[0], "m4");
+  ed.press(2, 1);
+  assert.equal(ed.view(20).rows[0], "m4");
+  assert.equal(ed.edge, false);
+  ed.drag(-3, 0);
+  for (let i = 0; i < 20 && ed.edge; i++) { ed.view(20); ed.pull(); }
+  assert.equal(ed.view(20).rows[0], "m0");
+  assert.equal(ed.selection, "m0\nm1\nm2\nm3\nm4\nm5\nm6");
+  ed.drag(9, 9);
+  for (let i = 0; i < 20 && ed.edge; i++) { ed.view(20); ed.pull(); }
+  assert.equal(ed.selection, "6\nm7\nm8\nm9\nm10\nm11");
+});
+
+test("the mouse selects in the input, ctrl+c copies it, and typing replaces it", () => {
+  const script = `
+    import { PassThrough } from "node:stream";
+    import { createComposer } from "./src/composer.js";
+    const fakeIn = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {} });
+    const fakeOut = Object.assign(new PassThrough(), { isTTY: true, rows: 12, columns: 80 });
+    Object.defineProperty(process, "stdin", { value: fakeIn });
+    Object.defineProperty(process, "stdout", { value: fakeOut });
+    let out = "";
+    fakeOut.on("data", (d) => out += d);
+    const events = [];
+    const menu = { open: false, lines: () => (menu.open ? ["", ""] : []), enter() {}, key: () => false, leave() { menu.open = false; events.push("left menu"); } };
+    const composer = createComposer({
+      footer: () => "", menu, placeholder: () => "",
+      onSubmit: (t) => events.push(t), onCommand() {}, onQuit: () => events.push("quit"),
+    });
+    const send = async (s) => { fakeIn.write(s); await new Promise((r) => setTimeout(r, 40)); };
+    const copied = () => [...out.matchAll(/\\x1b\\]52;c;([^\\x07]*)/g)].map((m) => Buffer.from(m[1], "base64").toString());
+    await send("hello world");
+    // The input is on the tenth of twelve rows, its text from the third column.
+    await send("\x1b[<0;9;10M\x1b[<32;13;10M\x1b[<0;13;10m");
+    events.push(copied().length, out.includes("ctrl+c to copy"));
+    await send("\x03");
+    events.push(...copied());
+    await send("there\\r");
+    // With the menu open the input is two rows up, until the mouse lets go.
+    await send("again");
+    menu.open = true;
+    composer.refresh();
+    await send(""); // let it draw
+    await send("\x1b[<0;3;8M\x1b[<32;7;8M");
+    events.push(menu.open);
+    await send("\x1b[<0;7;8m");
+    await send("\x7f");
+    await send("\x03");
+    composer.close({ keep: false });
+    process.stderr.write(JSON.stringify(events));
+  `;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env: { ...process.env, SSH_TTY: "1" } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stderr), [0, true, "world", "hello there", true, "left menu", "quit"]);
+});
+
 test("emoji delete whole and count as two cells", () => {
   const ed = createEditor();
   type(ed, "a👩‍💻");

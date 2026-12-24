@@ -77,6 +77,7 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
     return true;
   };
 
+  const leave = () => { open = pasting = false; };
   // Returns false for keys it has no use for, having closed itself.
   const key = (k) => {
     if (naming() && typeName(k)) return true;
@@ -94,8 +95,7 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
     else if (k.name === "down") row = away() ? Number(returning()) : Math.min(row + 1, items[item] === SHARED ? NAME_ROW : DISCONNECT_ROW);
     else if (k.name === "up" && row > 0) row--;
     else {
-      open = false;
-      pasting = false;
+      leave();
       return ["up", "escape", "return", "tab"].includes(k.name) || Boolean(k.ctrl);
     }
     return true;
@@ -139,6 +139,7 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
 
   return {
     key,
+    leave,
     enter() {
       // The first time, go to someone who still needs setting up.
       if (!opened) item = Math.max(0, names.findIndex((n) => ["signed out", "not installed"].includes(status[n])));
