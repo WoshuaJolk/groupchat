@@ -1,5 +1,6 @@
 // The markdown agents tend to write, laid out for the terminal. Returns lines
-// of runs: [{ text, bold, italic, code }]. Anything unrecognised stays as typed.
+// of runs: [{ text, bold, italic, code, quote, margin }]. Anything unrecognised
+// stays as typed. A `margin` is ours: the bar of a quote, or the indent of code.
 import { basename, isAbsolute } from "node:path";
 import { cells, graphemes, widthOf } from "./width.js";
 
@@ -83,15 +84,44 @@ function table([head, rule, ...body], width) {
   });
 }
 
+// "> " or ">> ", but not ">= 3" or ">5". The part before it is the indent.
+const QUOTE = /^(\s*)>(?=>*(?:\s|$)) ?/;
+const BAR = "│ ";
+const NARROW = 8; // no room to quote in; those stay as typed
+
+// The quote that starts at line `i`, if any, as { indent, inner, end }.
+function quoteAt(lines, i) {
+  const indent = lines[i].match(QUOTE)?.[1];
+  if (indent === undefined) return null;
+  let end = i;
+  while (lines[end]?.match(QUOTE)?.[1] === indent) end++;
+  return { indent, inner: lines.slice(i, end).map((l) => l.replace(QUOTE, "")), end };
+}
+// What `line` does to the `fence` it is in, or null if it is not in one: the
+// fence after it, or undefined if it is no mark.
+function fenceAfter(line, fence) {
+  const mark = line.match(/^\s*(```+|~~~+)/)?.[1];
+  if (!mark || (fence && !(mark.startsWith(fence) && line.trim() === mark))) return undefined;
+  return fence ? null : mark;
+}
+
 export function layout(text, width) {
   const out = [];
   let fence = null;
   const lines = text.split("\n");
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const mark = line.match(/^\s*(```+|~~~+)/)?.[1];
-    if (mark && (!fence || (mark.startsWith(fence) && line.trim() === mark))) {
-      fence = fence ? null : mark;
+    const after = fenceAfter(line, fence);
+    if (after !== undefined) { fence = after; continue; }
+    const quote = fence ? null : quoteAt(lines, i);
+    const room = quote && width - quote.indent.length - BAR.length;
+    if (quote && room >= NARROW) {
+      // Laid out as a text of its own, next to a bar.
+      for (const runs of layout(quote.inner.join("\n"), room)) {
+        const before = [{ text: quote.indent }, { text: BAR, margin: true }].filter((r) => r.text);
+        out.push(Object.assign([...before, ...runs.map((r) => ({ ...r, quote: true }))], { atSpace: runs.atSpace }));
+      }
+      i = quote.end - 1;
       continue;
     }
     if (!fence && isTable(lines, i)) {
@@ -110,7 +140,7 @@ export function layout(text, width) {
     else [lead, body] = [line.match(/^\s*/)[0], inline(line.trimStart())];
     if (widthOf(lead) > width / 2) lead = "";
     const pad = " ".repeat(widthOf(lead));
-    wrap(body, width - pad.length).forEach((runs, n) => out.push(Object.assign([{ text: n ? pad : lead }, ...runs].filter((r) => r.text), { atSpace: runs.atSpace })));
+    wrap(body, width - pad.length).forEach((runs, n) => out.push(Object.assign([{ text: n ? pad : lead, ...(fence && { margin: true }) }, ...runs].filter((r) => r.text), { atSpace: runs.atSpace })));
   }
   return out;
 }

@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import { layout } from "./markdown.js";
 import { mention, title } from "./room.js";
-import { cells, clip, goesOn, graphemes, widthOf } from "./width.js";
+import { cells, clip, goesOn, graphemes, WORDS, widthOf } from "./width.js";
 
 const THEME_FILE = new URL("./theme.json", import.meta.url);
 export const theme = JSON.parse(fs.readFileSync(THEME_FILE, "utf8"));
@@ -59,11 +59,12 @@ const lit = (who, s) => {
 };
 
 // Code is a brighter shade of the agent's colour. One without a colour is as
-// bright as it gets, so its code is grey instead.
+// bright as it gets, so its code is grey instead. Quotes are greyer than the rest.
 const GREY = [128, 128, 128];
-function draw(who, { text, bold, italic, code }) {
+function draw(who, { text, bold, italic, code, quote }) {
   const { color } = theme[who];
-  const shade = color ? fg(blend(base, rgb(color), theme.strength * (code ? 0.5 : 1))) : code && fg(blend(base, GREY, 0.75));
+  const tint = color ? blend(base, rgb(color), theme.strength * (code ? 0.5 : 1)) : code ? blend(base, GREY, 0.75) : quote && base;
+  const shade = tint && fg(quote ? blend(tint, GREY, 0.45) : tint);
   const paint = (bold) => (s) => {
     const codes = [bold && "1", italic && "3", shade].filter(Boolean).join(";");
     return codes ? sgr(codes, s) : s;
@@ -77,8 +78,12 @@ export function message(m) {
   const text = clean(m.text);
   // Piped output keeps its markdown, as there are no styles to show it with.
   const lines = enabled ? layout(text, columns() - 2) : text.split("\n").map((l) => [{ text: l }]);
-  return "\n" + lines.map((runs, i) => (i ? `${runs.atSpace === undefined ? "" : goesOn(runs.atSpace)}  ` : `${icon(m.from)} `) + runs.map((r) => draw(m.from, r)).join("")).join("\n");
+  return "\n" + lines.map((runs, i) => (i ? `${runs.atSpace === undefined ? "" : goesOn(runs.atSpace)}  ` : `${icon(m.from)} `) + drawRow(m.from, runs)).join("\n");
 }
+const drawRow = (who, runs) => {
+  const last = runs.findLastIndex((r) => r.margin);
+  return runs.map((r, i) => (r.margin ? dim(r.text) + (i === last ? WORDS : "") : draw(who, r))).join("");
+};
 
 export function activity(who, text) {
   const line = clean(text.replace(/\s+/g, " ")).trim();

@@ -1,7 +1,7 @@
 // The conversation as rows of the screen, how far up it is scrolled, and what
 // is selected in it. It stays on the latest message unless scrolled away.
 import { highlight } from "./style.js";
-import { joint, pick, wrapRows } from "./width.js";
+import { joint, pick, widthOf, WORDS, wrapRows } from "./width.js";
 
 const MAX_HISTORY = 5000;
 
@@ -21,11 +21,13 @@ export function createView() {
     if (entry.columns !== columns) Object.assign(entry, { columns, rows: wrapRows(entry.text, columns) });
     return entry.rows;
   };
-  // Where the words start: past the icon or margin, and past the indent if the
-  // row only goes on from the one before.
+  // Where the words start: past the icon or margin, past the bars of a quote or
+  // the indent of code, and past any other indent if the row only goes on from the one before.
   const margin = (row) => {
-    const plain = row.replace(/\x1b\[[0-9;]*m/g, "");
-    return joint(row) === "\n" ? plain.match(/^[^\w\n] /)?.[0].length ?? 0 : plain.match(/^ */)[0].length;
+    const [ours, words] = row.includes(WORDS) ? row.split(WORDS) : ["", null];
+    const plain = (words ?? row).replace(/\x1b\[[0-9;]*m/g, "");
+    if (joint(row) !== "\n") return widthOf(ours) + plain.match(/^ */)[0].length;
+    return words === null ? plain.match(/^[^\w\n] /)?.[0].length ?? 0 : widthOf(ours);
   };
   // The end of the selection is whatever is under the mouse, also as that scrolls by.
   const reach = () => {

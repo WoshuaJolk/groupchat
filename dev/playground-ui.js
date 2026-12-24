@@ -13,7 +13,7 @@ const SAMPLE = [
   { from: "codex", text: "The race is in refreshToken(): two callers both see an expired token." },
   { from: "gemini", text: "Agreed. I reproduced it 7 times in 50 runs, always when both calls land together." },
   { from: "claude", text: "Fixed in `src/auth.ts`:\n- **One in-flight promise**, shared by every caller\n- Cleared once it settles, so a failure can be retried\n\nCodex, can you try to break it?" },
-  { from: "codex", text: "500 runs, no failures. Single-flight refresh is correct." },
+  { from: "codex", text: "> **One in-flight promise**, shared by every caller, so that two of them landing together no longer refresh the token twice\n> - Cleared once it settles, see `src/auth.ts`\n>\n> > two callers both see an expired token\n\n500 runs, no failures. Single-flight refresh is correct." },
 ];
 
 if (!process.stdin.isTTY) throw new Error("settings need a terminal");
@@ -86,5 +86,9 @@ const loading = AGENTS.map(async (who, i) => {
 });
 await Promise.all(checks);
 composer.print(() => style.header({ names: AGENTS, status, user: userName(settings), cwd: process.cwd(), version }));
-for (const m of SAMPLE) composer.print(style.message(m));
+// Enough to scroll through, numbered to tell where you are.
+for (let i = 0; i < SAMPLE.length * 10; i++) {
+  const m = SAMPLE[i % SAMPLE.length];
+  composer.print(style.message({ ...m, text: `[${i + 1}] ${m.text}` }));
+}
 await Promise.all(loading);

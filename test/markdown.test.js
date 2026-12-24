@@ -26,6 +26,19 @@ test("lists hang, headings and fences lose their markers", () => {
   assert.deepEqual(plain("[docs](https://a.b)"), ["docs (https://a.b)"]);
 });
 
+test("quotes get a bar on every row, and what is in them is laid out too", () => {
+  assert.deepEqual(plain("he said:\n> one **two** three\n>\n> - four five six\nno", 14), ["he said:", "│ one two", "│ three", "│ ", "│ • four five", "│   six", "no"]);
+  assert.deepEqual(plain(">> a\n> b\n> > c"), ["│ │ a", "│ b", "│ │ c"]);
+  assert.deepEqual(plain("- x\n  > y"), ["• x", "  │ y"]);
+  assert.deepEqual(plain("> ```\n> > a\n> ```\n> | a | b |\n> |--|--|\n> | c | d |"), ["│   > a", "│ a   b", "│ c   d"]);
+  assert.deepEqual(plain("> ```\n> a\nb **c**"), ["│   a", "b c"]); // a fence ends with its quote
+  assert.deepEqual(having("> a `b`\nc", "quote"), ["a ", "b"]);
+  assert.deepEqual(plain("```\n> a\n```"), ["  > a"]);
+  for (const s of ["a > b", ">= 3", ">5", "=> x", "->", "<a> b"]) assert.deepEqual(plain(s), [s]);
+  const deep = `${">".repeat(30)} ${"word ".repeat(20).trim()}`;
+  for (let w = 10; w < 90; w++) for (const l of plain(deep, w)) assert.ok(widthOf(l) <= w, `${w}: ${l}`);
+});
+
 test("no line is too wide and no text is lost", () => {
   const s = `- **${"word ".repeat(20).trim()}** \`${"x".repeat(50)}\` 日本語日本語日本語 end`;
   for (let width = 10; width < 90; width++) {

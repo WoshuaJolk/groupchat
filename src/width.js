@@ -14,7 +14,7 @@ export function wrapRows(text, columns) {
   const next = () => { rows.push(row); row = style; used = 0; };
   for (const part of text.split(SGR)) {
     if (SGR.test(part)) {
-      if (part !== AT_SPACE && part !== IN_WORD) style = /\[0?m$/.test(part) ? "" : style + part;
+      if (![AT_SPACE, IN_WORD, WORDS].includes(part)) style = /\[0?m$/.test(part) ? "" : style + part;
       row += part;
     } else for (const g of graphemes(part)) {
       if (g === "\n" || g === "\r\n") { next(); continue; }
@@ -47,6 +47,8 @@ export function pick(row, from, to, [start, stop] = ["\x1b[7m", "\x1b[27m"]) {
 // Marks a row that goes on from the one before, which was only wrapped to fit:
 // at a space, or in the middle of a long word. They do nothing on the screen.
 const AT_SPACE = "\x1b[28m", IN_WORD = "\x1b[28;28m";
+// Likewise, marks where the words start in a row of a quote or of code.
+export const WORDS = "\x1b[28;28;28m";
 export const goesOn = (atSpace) => (atSpace ? AT_SPACE : IN_WORD);
 export const joint = (row) => (row.includes(AT_SPACE) ? " " : row.includes(IN_WORD) ? "" : "\n");
 

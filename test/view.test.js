@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { createInput } from "../src/input.js";
 import { createView } from "../src/view.js";
 import { goesOn } from "../src/width.js";
-import { wrapRows } from "../src/width.js";
+import { WORDS, wrapRows } from "../src/width.js";
 
 test("rows cut from styled text keep their style", () => {
   assert.deepEqual(wrapRows("\x1b[1mabcd\x1b[0mef\n\ngh", 3), ["\x1b[1mabc", "\x1b[1md\x1b[0mef", "", "gh"]);
@@ -122,4 +123,54 @@ test("copied messages come without the margin, the icons and the wrapping", () =
   view.select(1, 0);
   view.extend(1, 6);
   assert.equal(view.selection, "three");
+});
+
+test("copied quotes come without the bars, as whole lines", () => {
+  // as message() lays them out
+  const bar = `\x1b[2m│ \x1b[0m`, q = bar + WORDS;
+  const view = createView();
+  view.add(`\x1b[1m❋\x1b[0m ${q}one two\n${goesOn(true)}  ${q}three abc\n${goesOn(false)}  ${q}def\n  ${q}\n  ${q}• item\n${goesOn(true)}  ${q}  more\n  ${q}  code\n  ${bar}${q}deeper\n${goesOn(true)}  ${bar}${q}still\n  I agree\n  │ drawn`, 40);
+  const shown = () => view.show(40, 11);
+  shown();
+  view.select(0, 0);
+  view.extend(10, 30);
+  assert.equal(view.selection, "one two three abcdef\n\n• item more\n  code\ndeeper still\nI agree\n│ drawn");
+  assert.ok(shown()[1].startsWith(`${goesOn(true)}  ${q}\x1b[48;`)); // nor are the bars highlighted
+  view.select(1, 0); // from on the bar
+  view.extend(1, 8);
+  assert.equal(view.selection, "three");
+  view.select(0, 8);
+  view.extend(1, 8);
+  assert.equal(view.selection, "two three");
+
+  // Cut again by a narrower window, a row does not take the mark along.
+  assert.deepEqual(wrapRows(`${q}abcd`, 4), [`${q}ab`, "cd"]);
+});
+
+test("copied code comes without the indent it is shown with, but with its own", () => {
+  const script = `
+    process.stdout.isTTY = true;
+    process.stdout.columns = 30;
+    const { message } = await import("./src/style.js");
+    const { createView } = await import("./src/view.js");
+    const copied = (text, from = [1, 0]) => {
+      const view = createView();
+      view.add(message({ from: "codex", text }), 30);
+      view.show(30, 20);
+      view.select(...from);
+      view.extend(19, 29);
+      return view.selection;
+    };
+    const code = "\`\`\`\\ndef f(x):\\n    if x:\\n\\n        return some_long_name(x)\\n\`\`\`";
+    process.stderr.write(JSON.stringify([
+      copied(code),
+      copied(code, [1, 8]),
+      copied("Run:\\n" + code + "\\n  ok"),
+      copied(code.split("\\n").map((l) => "> " + l).join("\\n")),
+    ]));
+  `;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env: { ...process.env, NO_COLOR: "" } });
+  assert.equal(r.status, 0, r.stderr);
+  const code = "def f(x):\n    if x:\n\n        return some_long_name(x)";
+  assert.deepEqual(JSON.parse(r.stderr), [code, code.slice(4), `Run:\n${code}\n  ok`, code]);
 });
