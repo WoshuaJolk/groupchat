@@ -1,13 +1,14 @@
 // What can be typed after a slash. The first is what "/" and enter runs, so it
 // is one that does no harm.
 import { clean, command, dim } from "./style.js";
-import { clip } from "./width.js";
+import { clip, widthOf } from "./width.js";
 
 const COMMANDS = {
   "/update": "get the latest version",
   "/new": "start a fresh chat",
   "/resume": "reopen an older chat",
   "/copy": "copy the last reply",
+  "/login": "sign in, or use another account",
   "/stop": "stop everyone",
   "/quit": "leave",
 };
@@ -24,6 +25,18 @@ export const commandRows = (text, picked, columns) => matching(text).map((c, i) 
 });
 
 const MAX_ROWS = 8;
+const topOf = (all, picked) => Math.max(0, Math.min(picked - Math.floor(MAX_ROWS / 2), all.length - MAX_ROWS));
+
+// A row for each thing tab could fill in, { label, note }.
+export function offerRows(options, picked, columns) {
+  const top = topOf(options, picked);
+  const wide = Math.max(...options.map((o) => widthOf(o.label)));
+  return options.slice(top, top + MAX_ROWS).map(({ label, note = "" }, i) => {
+    const name = `${label}${" ".repeat(note ? wide - widthOf(label) + 2 : 0)}`;
+    return clip(top + i === picked ? `  ${command(name)}${note}` : `  ${dim(name + note)}`, columns);
+  });
+}
+
 const ago = (at, now) => {
   const minutes = Math.floor((now - at) / 60_000);
   if (minutes < 1) return "just now";
@@ -34,7 +47,7 @@ const ago = (at, now) => {
 // A row for each of `chats`, { at, text }, scrolled to the one picked out. What
 // is not a chat has a `label` rather than a time.
 export function chatRows(chats, picked, columns, now = Date.now()) {
-  const top = Math.max(0, Math.min(picked - Math.floor(MAX_ROWS / 2), chats.length - MAX_ROWS));
+  const top = topOf(chats, picked);
   return chats.slice(top, top + MAX_ROWS).map(({ at, label = ago(at, now), text }, i) => {
     const raw = clean(text).trim().split("\n")[0].replace(/(\[[^\]]+\])\((<[^>]*>(?: <[^>]*>)*|[^)]*)\)/g, "$1");
     const line = clip(raw, Math.max(0, columns - 14));

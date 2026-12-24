@@ -36,6 +36,9 @@ test("the header says who is here and what to do next", () => {
   const all = { codex: "on", claude: "on", gemini: "on" };
   assert.match(top(all, { user: "Sam" }), /groupchat v1\.2\.3[^]*Codex, Claude, Gemini and Sam[^]*\/a\/b[^]*↓ for models/);
   assert.match(top({ ...all, gemini: "signed out" }), /Codex, Claude and you[^]*connect Gemini/);
+  for (const status of ["not installed", "disconnected"]) {
+    for (const name of info.names) assert.match(top({ ...all, [name]: status }), /↓ for models/);
+  }
   assert.match(top({ codex: "on", claude: "on" }), /Codex, Claude and you[^]*↓ for models/);
   assert.match(top({}), /nobody here yet[^]*connect agents/);
   for (const l of top(all, { cwd: `/${"deep/".repeat(60)}` }).split("\n")) assert.ok(widthOf(l) <= 100, l);

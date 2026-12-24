@@ -19,14 +19,15 @@ export class Room {
     this.logFile = path.join(this.dir, "log.jsonl");
   }
 
-  static create(cwd, { problem, agents }) {
+  // shown, handles, off: as in post()
+  static create(cwd, { problem, shown, handles, off, agents }) {
     const base = path.join(cwd, ".groupchat");
     fs.mkdirSync(base, { recursive: true });
     fs.writeFileSync(path.join(base, ".gitignore"), "*\n");
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const room = new Room(path.join(base, stamp));
     fs.mkdirSync(room.dir);
-    fs.writeFileSync(path.join(room.dir, "room.json"), JSON.stringify({ problem, agents }, null, 2));
+    fs.writeFileSync(path.join(room.dir, "room.json"), JSON.stringify({ problem, shown, handles, off, agents }, null, 2));
     fs.writeFileSync(room.logFile, "");
     return room;
   }
@@ -82,8 +83,11 @@ export class Room {
   // name: what the user goes by, if they gave one
   // kind: "say" (conversation) or "system" (room notices)
   // to: the only one it is meant for, if not everyone
-  post(from, text, { kind = "say", name, to } = {}) {
-    const msg = { at: new Date().toISOString(), from, name, to, kind, text };
+  // shown: what the chat shows instead, which is what the user typed
+  // handles: the models it calls on, as in address()
+  // off: the agents it calls on that could not hear it
+  post(from, text, { kind = "say", name, to, shown, handles, off } = {}) {
+    const msg = { at: new Date().toISOString(), from, name, to, kind, text, shown, handles, off };
     fs.appendFileSync(this.logFile, JSON.stringify(msg) + "\n");
     return msg;
   }
@@ -180,6 +184,20 @@ const isFor = (who, m) => m.from !== who && (!m.to || m.to === who);
 // Matches "@codex", which calls on an agent; its name alone only talks about it.
 // Not in addresses and package names.
 export const mention = (names) => new RegExp(`(?<![\\w@./])(@(?:${names}))(?![\\w/]|[.-]\\w)`, "i");
+
+// An agent can also be called on by its model: "@opus", "@gemini-helium" or just
+// "@helium". Not by what all of a maker's models are called.
+const TOO_BROAD = /^(codex|claude|gemini|grok|gpt|all|user)$/i;
+export const handlesOf = (model) => [...new Set([...(model.match(/[a-z]{3,}/gi) ?? []), ...(/^[\w.-]+$/.test(model) ? [model] : [])])]
+  .map((h) => h.toLowerCase()).filter((h) => !TOO_BROAD.test(h));
+export const anyOf = (handles) => Object.keys(handles).map((h) => h.replace(/\./g, "\\.")).join("|");
+// Puts the agent's own name instead, which is the one that everyone knows it by.
+// `handles` is { helium: "gemini" }.
+export const address = (text, handles) => (Object.keys(handles).length
+  ? text.replace(new RegExp(mention(anyOf(handles)), "gi"), (at) => `@${handles[at.slice(1).toLowerCase()]}`) : text);
+
+// Only those of the handles that a text calls on.
+export const calledIn = (text, handles) => Object.fromEntries(Object.entries(handles).filter(([h, name]) => mention(anyOf({ [h]: name })).test(text)));
 
 export const callsOn = (name, text) => mention(`${name}|all`).test(text);
 

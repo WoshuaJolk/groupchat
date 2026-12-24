@@ -13,13 +13,14 @@ const SHARED = "all";
 const NAME_ROW = 5; // under "all"; typed rather than chosen
 const MAX_NAME = 24;
 const DISCONNECT_ROW = 3; // under each agent
-const HEIGHT = 5; // always the same, so the composer stays put
+const ANOTHER_ROW = 4;
+const HEIGHT = 6; // always the same, so the composer stays put
 
 // `choices` is { models, efforts, skipPermissions, browser, compactAt, lead, name }; models and efforts are keyed
 // by agent and hold only what differs from the defaults. `catalogs` fills in as
 // each CLI lists its models. `onChange(field, value, agent?)` saves a change.
 // `status` says who is "on"; the rest can only be connected.
-export function createMenu({ names, choices, catalogs, meters, status, accounts = {}, onChange, onConnect, onDisconnect }) {
+export function createMenu({ names, choices, catalogs, meters, status, accounts = {}, onChange, onConnect, onDisconnect, onCopy = () => {} }) {
   const items = [...names, SHARED];
   let open = false;
   let opened = false; // at least once
@@ -53,8 +54,12 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
   const away = () => items[item] !== SHARED && status[items[item]] !== undefined && status[items[item]] !== "on";
   // Signed in, but out of the chats: the same account or another one?
   const returning = () => away() && status[items[item]] === "disconnected";
-  const atRow = () => (away() ? (returning() ? Math.min(row, 1) : 0) : row);
+  // Or to be installed, by us or by the user, who can copy the command.
+  const missing = () => away() && status[items[item]] === "not installed";
+  const lastRow = () => (away() ? Number(returning() || missing()) : items[item] === SHARED ? NAME_ROW : ANOTHER_ROW);
+  const atRow = () => Math.min(row, lastRow());
   const leaving = () => items[item] !== SHARED && atRow() === DISCONNECT_ROW;
+  const switching = () => items[item] !== SHARED && atRow() === ANOTHER_ROW;
   const naming = () => items[item] === SHARED && atRow() === NAME_ROW;
   // Edits the name; false if the key is not one that types.
   const typeName = (k) => {
@@ -82,17 +87,19 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
   const key = (k) => {
     if (naming() && typeName(k)) return true;
     const by = { left: -1, right: 1 }[k.name];
-    if (away()) row = returning() ? Math.min(row, 1) : 0;
+    row = atRow();
     if (by && row === 0) item = (item + by + items.length) % items.length;
     else if (by) away() || change(by);
+    else if (k.name === "return" && missing() && row === 1) onCopy(installCommand(items[item]));
     else if (k.name === "return" && away()) {
       const another = row === 1;
       row = 0;
       onConnect(items[item], { another });
     }
     else if (k.name === "return" && leaving()) { row = 0; onDisconnect(items[item]); }
+    else if (k.name === "return" && switching()) { row = 0; onConnect(items[item], { another: true }); }
     else if (k.name === "return" && row === 0) row = 1;
-    else if (k.name === "down") row = away() ? Number(returning()) : Math.min(row + 1, items[item] === SHARED ? NAME_ROW : DISCONNECT_ROW);
+    else if (k.name === "down") row = Math.min(row + 1, lastRow());
     else if (k.name === "up" && row > 0) row--;
     else {
       leave();
@@ -125,11 +132,12 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
     const email = accounts[name] ? ` ${clean(accounts[name])}` : "";
     const action = (text, active) => `  ${active ? bold(`enter to ${text}`) : dim(text)}`;
     if (returning()) return [action(`connect${email}`, r === 0), action("use another account", r === 1)];
-    if (away()) return [`  ${dim(status[name] === "not installed" ? installCommand(name) : status[name])}`];
+    if (missing()) return [`  ${r === 1 ? `${bold(installCommand(name))}${dim("  enter to copy")}` : dim(installCommand(name))}`];
+    if (away()) return [`  ${dim(status[name])}`];
     const meter = meters.of(name);
     const about = [
       line("context", describeContext(meter)), line("quota", describeQuota(meter)),
-      action(`disconnect${email}`, leaving()),
+      action(`disconnect${email}`, leaving()), action("use another account", switching()),
     ];
     if (!catalogs[name]) return [line("model", "loading…"), line("effort", ""), ...about];
     const now = resolve(name, choices, catalogs);
@@ -149,7 +157,7 @@ export function createMenu({ names, choices, catalogs, meters, status, accounts 
     get open() { return open; },
     get selected() { return open ? items[item] : null; },
     get picking() { return open && atRow() === 0; },
-    get hint() { return away() && atRow() === 1 ? "enter sign in  ↑ back" : away() ? `←→ choose  enter ${status[items[item]] === "not installed" ? "install" : "connect"}  ↑ back` : leaving() ? "enter disconnect  ↑ move  esc done" : atRow() === 0 ? "←→ choose  ↓ edit  ↑ back" : naming() ? "↑ move  esc done" : "←→ change  ↑↓ move  esc done"; },
+    get hint() { return missing() && atRow() === 1 ? "enter copy  ↑ back" : away() && atRow() === 1 ? "enter sign in  ↑ back" : away() ? `←→ choose  enter ${status[items[item]] === "not installed" ? "install" : "connect"}  ↑ back` : switching() ? "enter sign in  ↑ move  esc done" : leaving() ? "enter disconnect  ↑ move  esc done" : atRow() === 0 ? "←→ choose  ↓ edit  ↑ back" : naming() ? "↑ move  esc done" : "←→ change  ↑↓ move  esc done"; },
     lines,
   };
 }

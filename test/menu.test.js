@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { installCommand } from "../src/connect.js";
 import { createMenu } from "../src/menu.js";
 import { AGENTS } from "../src/agents.js";
 import { userName } from "../src/settings.js";
@@ -18,7 +19,7 @@ const setup = () => {
     ],
     claude: [{ id: "opus", label: "Opus 9", efforts: ["low", "high"] }, { id: "haiku", label: "Haiku 9", efforts: [] }],
   };
-  const menu = createMenu({ names: ["codex", "claude", "gemini"], choices, catalogs, meters: createMeters(["codex", "claude", "gemini"]), status, onChange: (...c) => saved.push(c), accounts: { claude: "me@example.com" }, onConnect: (n, { another }) => saved.push([another ? "another" : "connect", n]), onDisconnect: (n) => saved.push(["disconnect", n]) });
+  const menu = createMenu({ names: ["codex", "claude", "gemini"], choices, catalogs, meters: createMeters(["codex", "claude", "gemini"]), status, onChange: (...c) => saved.push(c), accounts: { claude: "me@example.com" }, onConnect: (n, { another }) => saved.push([another ? "another" : "connect", n]), onDisconnect: (n) => saved.push(["disconnect", n]), onCopy: (s) => saved.push(["copy", s]) });
   menu.enter();
   return { menu, choices, saved, status };
 };
@@ -75,9 +76,9 @@ test("a changed-model warning from codex is not a failure", () => {
 test("settings show while picking, and enter or down moves into them", () => {
   for (const opener of ["return", "down"]) {
     const { menu } = setup();
-    assert.deepEqual([menu.picking, menu.lines().length, menu.lines().join().includes("‹")], [true, 5, false]);
+    assert.deepEqual([menu.picking, menu.lines().length, menu.lines().join().includes("‹")], [true, 6, false]);
     press(menu, opener);
-    assert.deepEqual([menu.picking, menu.lines().length, menu.lines()[0].includes("‹")], [false, 5, true]);
+    assert.deepEqual([menu.picking, menu.lines().length, menu.lines()[0].includes("‹")], [false, 6, true]);
     press(menu, "return");
     assert.equal(menu.open, false);
   }
@@ -118,7 +119,7 @@ test("a name is typed in place, and an agent's own name is refused", () => {
   assert.equal(choices.name, "Sam Q");
   assert.deepEqual(saved.at(-1), ["name", "Sam Q"]);
   assert.equal(userName(choices), "Sam Q");
-  assert.equal(menu.lines().length, 5);
+  assert.equal(menu.lines().length, 6);
   menu.key({ name: "u", ctrl: true });
   assert.equal(userName(choices), undefined);
   type("claude");
@@ -141,15 +142,27 @@ test("enter connects an agent that is away, and disconnects from the last row", 
   assert.match(menu.lines()[0], /signed out/);
   assert.match(menu.hint, /enter connect/);
   press(menu, "down", "return");
-  assert.deepEqual([saved.at(-1), menu.picking, menu.lines().length], [["connect", "codex"], true, 5]);
+  assert.deepEqual([saved.at(-1), menu.picking, menu.lines().length], [["connect", "codex"], true, 6]);
   status.codex = "not installed";
   assert.match(menu.lines()[0], /chatgpt\.com\/codex\/install\.sh/);
+  assert.match(menu.hint, /enter install/);
+  assert.doesNotMatch(menu.lines()[0], /enter to copy/);
+  press(menu, "down", "down");
+  assert.match(menu.lines()[0], /install\.sh \| sh  enter to copy$/);
+  assert.match(menu.hint, /enter copy/);
+  press(menu, "return");
+  assert.deepEqual(saved.at(-1), ["copy", installCommand("codex")]);
+  press(menu, "up", "return");
+  assert.deepEqual([saved.at(-1), menu.picking], [["connect", "codex"], true]);
   press(menu, "right", "down", "down", "down", "right", "return");
   assert.deepEqual([saved.at(-1), menu.picking], [["disconnect", "claude"], true]);
 
   press(menu, "down", "down", "down");
   assert.match(menu.lines()[4], /enter to disconnect me@example\.com/);
-  press(menu, "up", "up", "up");
+  press(menu, "down", "down");
+  assert.match(menu.lines()[5], /enter to use another account/);
+  press(menu, "return");
+  assert.deepEqual([saved.at(-1), menu.picking], [["another", "claude"], true]);
   status.claude = "disconnected";
   assert.match(menu.lines().join("\n"), /enter to connect me@example\.com\n +use another account/);
   press(menu, "return");

@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import { layout } from "./markdown.js";
-import { mention, title } from "./room.js";
+import { anyOf, mention, title } from "./room.js";
 import { cells, clip, goesOn, graphemes, WORDS, widthOf } from "./width.js";
 
 const THEME_FILE = new URL("./theme.json", import.meta.url);
@@ -47,12 +47,15 @@ export function icon(who) {
 }
 
 // Mentions stand out: in the composer, in the colour of whoever is called on.
-// `rest` is for the text around them.
-const MENTION = mention("codex|claude|gemini|grok|all");
-export const mentions = (text, rest = (s) => s, paint = inOwnColor) =>
-  text.split(MENTION).map((s, i) => (i % 2 ? paint(s) : s && rest(s))).join("");
+// `rest` is for the text around them, `handles` are other names for them
+// and `off` are those who cannot hear it, whose names are text like any other.
+const NAMES = "codex|claude|gemini|grok|all";
+const MENTION = mention(NAMES);
+export const mentions = (text, rest = (s) => s, paint = inOwnColor, handles = {}, off = []) =>
+  text.split(Object.keys(handles).length ? mention(`${NAMES}|${anyOf(handles)}`) : MENTION).map((s, i) => (i % 2 && !off.includes(whose(s, handles)) ? paint(s, handles) : s && rest(s))).join("");
+const whose = (s, handles) => handles[s.slice(1).toLowerCase()] ?? s.slice(1).toLowerCase();
 // "@all" has a letter in each one's colour.
-const inOwnColor = (s) => (/^@all$/i.test(s) ? ["codex", "claude", "gemini", "grok"].map((who, i) => lit(who, s[i])).join("") : lit(s.slice(1).toLowerCase(), s));
+const inOwnColor = (s, handles) => (/^@all$/i.test(s) ? ["codex", "claude", "gemini", "grok"].map((who, i) => lit(who, s[i])).join("") : lit(whose(s, handles), s));
 const lit = (who, s) => {
   const { color } = theme[who];
   return sgr(color ? `1;${fg(rgb(color))}` : "1", s);
@@ -61,7 +64,7 @@ const lit = (who, s) => {
 // Code is a brighter shade of the agent's colour. One without a colour is as
 // bright as it gets, so its code is grey instead. Quotes are greyer than the rest.
 const GREY = [128, 128, 128];
-function draw(who, { text, bold, italic, code, quote }) {
+function draw(who, { text, bold, italic, code, quote }, { handles, off } = {}) {
   const { color } = theme[who];
   const tint = color ? blend(base, rgb(color), theme.strength * (code ? 0.5 : 1)) : code ? blend(base, GREY, 0.75) : quote && base;
   const shade = tint && fg(quote ? blend(tint, GREY, 0.45) : tint);
@@ -69,20 +72,20 @@ function draw(who, { text, bold, italic, code, quote }) {
     const codes = [bold && "1", italic && "3", shade].filter(Boolean).join(";");
     return codes ? sgr(codes, s) : s;
   };
-  return code ? paint(bold)(text) : mentions(text, paint(bold), paint(true));
+  return code ? paint(bold)(text) : mentions(text, paint(bold), paint(true), handles, off);
 }
 
 const columns = () => Math.max(20, Math.min(process.stdout.columns || 100, 100));
 
 export function message(m) {
-  const text = clean(m.text);
+  const text = clean(m.shown ?? m.text);
   // Piped output keeps its markdown, as there are no styles to show it with.
   const lines = enabled ? layout(text, columns() - 2) : text.split("\n").map((l) => [{ text: l }]);
-  return "\n" + lines.map((runs, i) => (i ? `${runs.atSpace === undefined ? "" : goesOn(runs.atSpace)}  ` : `${icon(m.from)} `) + drawRow(m.from, runs)).join("\n");
+  return "\n" + lines.map((runs, i) => (i ? `${runs.atSpace === undefined ? "" : goesOn(runs.atSpace)}  ` : `${icon(m.from)} `) + drawRow(m.from, runs, m)).join("\n");
 }
-const drawRow = (who, runs) => {
+const drawRow = (who, runs, m) => {
   const last = runs.findLastIndex((r) => r.margin);
-  return runs.map((r, i) => (r.margin ? dim(r.text) + (i === last ? WORDS : "") : draw(who, r))).join("");
+  return runs.map((r, i) => (r.margin ? dim(r.text) + (i === last ? WORDS : "") : draw(who, r, m))).join("");
 };
 
 export function activity(who, text) {
@@ -185,7 +188,8 @@ export function working(seats, frame, width, now = Date.now()) {
 // The top of a chat: who is here. The last line is whatever helps most right now.
 export function header({ names, status, user, cwd, version, resumed, setup }) {
   const here = names.filter((n) => status[n] === "on");
-  const away = names.filter((n) => status[n] && status[n] !== "on");
+  // Not those that were never installed or were disconnected, which may be how the user wants it.
+  const signedOut = names.filter((n) => status[n] === "signed out");
   const people = [...here.map((n) => draw(n, { text: title(n) })), draw("you", { text: user ?? "you" })];
   const members = people.length > 1 ? `${people.slice(0, -1).join(dim(", "))} ${dim("and")} ${people.at(-1)}` : dim("nobody here yet");
   const outline = fg(blend(base, [128, 128, 128], 0.45));
@@ -205,7 +209,7 @@ export function header({ names, status, user, cwd, version, resumed, setup }) {
   }
 
   const tip = resumed ? "picking up where you left off"
-    : away.length ? `↓ to connect ${away.length > 1 ? "agents" : title(away[0])}`
+    : signedOut.length ? `↓ to connect ${signedOut.length > 1 ? "agents" : title(signedOut[0])}`
     : !here.length ? "↓ to connect agents"
     : "↓ for models and settings";
   return [

@@ -1,5 +1,6 @@
-// Files dropped on the composer. A terminal pastes their paths, quoted for a
-// shell, and they show as [name] until the message is sent.
+// Files dropped on the composer, and long pastes. A terminal pastes the paths of
+// files, quoted for a shell, and they show as [name] until the message is sent.
+// Text that would fill the composer shows as [Pasted 12 lines].
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -34,29 +35,38 @@ function keep(file) {
   }
 }
 
+const LONG = { lines: 8, characters: 1000 }; // more than this is not shown
 const MANY = 4; // dropped together, this many share a label
 const link = (file) => (/[\s()]/.test(file) ? `<${file}>` : file);
 
+const long = (text) => {
+  const lines = text.replace(/\n$/, "").split("\n").length;
+  return lines > LONG.lines ? `${lines} lines` : text.length > LONG.characters ? `${text.length} characters` : "";
+};
+
 export function createFiles() {
-  const known = new Map(); // "[name]" -> paths
+  const known = new Map(); // "[name]" -> { dropped, files } or, for text, { dropped }
   const all = () => new RegExp([...known.keys()].map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") || "$^", "g");
-  const add = (name, files) => {
-    const same = (label) => known.get(label).dropped === files.join("\n");
+  const add = (name, files, dropped = files.join("\n")) => {
+    const same = (label) => known.get(label).dropped === dropped;
     let label = `[${name}]`;
     for (let n = 2; known.has(label) && !same(label); n++) label = `[${name} ${n}]`;
-    if (!known.has(label)) known.set(label, { dropped: files.join("\n"), files: files.map(keep) });
+    if (!known.has(label)) known.set(label, { dropped, files: files?.map(keep) });
     return `${label} `;
   };
   return {
-    // What to show for pasted text: the text itself, unless it is files.
+    // What to show for pasted text: the text itself, unless it is files or long.
     drop(text) {
       const files = pathsIn(text);
       if (files.length >= MANY) return add(`${files.length} files`, files);
-      return files.map((f) => add(path.basename(f).replace(/[[\]]/g, ""), [f])).join("") || text;
+      return files.map((f) => add(path.basename(f).replace(/[[\]]/g, ""), [f])).join("") || (long(text) ? add(`Pasted ${long(text)}`, null, text) : text);
     },
-    // Markdown links, which tell the agents where they are.
-    expand: (text) => text.replace(all(), (label) => {
-      const { files } = known.get(label);
+    // Files become markdown links, which tell the agents where they are. Pasted
+    // text goes back in, on lines of its own, unless it is `brief`.
+    expand: (text, { brief = false } = {}) => text.replace(all(), (label, at) => {
+      const { files, dropped } = known.get(label);
+      if (!files && brief) return label;
+      if (!files) return `${/(^|\n)[ ]*$/.test(text.slice(0, at)) ? "" : "\n"}${dropped.replace(/\n$/, "")}${/^[ ]*(\n|$)/.test(text.slice(at + label.length)) ? "" : "\n"}`;
       return `${label}(${files.length > 1 ? files.map((f) => `<${f}>`).join(" ") : link(files[0])})`;
     }),
     paint: (text, color) => text.replace(all(), (label) => color(label)),

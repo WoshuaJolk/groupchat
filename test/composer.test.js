@@ -327,3 +327,48 @@ test("lines break between words, with no space left at the start of the next", (
   const r = render(createEditor(), { footer: "", placeholder: "message everyone or @ an agent", columns: 10 });
   for (const l of r.lines) assert.ok(widthOf(l) <= 10, l);
 });
+
+test("a new line can be typed in any terminal", () => {
+  const ed = createEditor();
+  type(ed, "a\\");
+  assert.equal(press(ed, "return"), null);
+  type(ed, "b");
+  press(ed, "enter"); // ctrl-j
+  type(ed, "c");
+  ed.key(undefined, { sequence: "\x1b[13;5u" }); // ctrl-enter, where it can be told
+  type(ed, "d");
+  assert.equal(ed.text, "a\nb\nc\nd");
+  assert.equal(press(ed, "return"), "a\nb\nc\nd");
+});
+
+test("tab fills in names and paths, and enter takes what is picked before it sends", () => {
+  const script = `
+    import fs from "node:fs"; import os from "node:os"; import path from "node:path";
+    import { PassThrough } from "node:stream";
+    import { createComposer } from "./src/composer.js";
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "groupchat-tab-"));
+    fs.mkdirSync(path.join(cwd, "src/my dir"), { recursive: true });
+    for (const f of ["src/room.js", "src/run.js", "src/my dir/a.txt", "README.md", ".env"]) fs.writeFileSync(path.join(cwd, f), "");
+    const fakeIn = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {} });
+    const fakeOut = Object.assign(new PassThrough(), { isTTY: true, rows: 24, columns: 80 });
+    Object.defineProperty(process, "stdin", { value: fakeIn });
+    Object.defineProperty(process, "stdout", { value: fakeOut });
+    let out = "";
+    fakeOut.on("data", (d) => out += d);
+    const sent = [];
+    const composer = createComposer({
+      cwd, people: () => [{ label: "@gemini", note: "Helium" }, { label: "@all", note: "everyone" }, { label: "@helium", note: "Helium" }], handles: () => ({ helium: "gemini" }),
+      footer: () => "", menu: { open: false, lines: () => [], enter() { sent.push("menu"); }, key: () => false }, placeholder: () => "",
+      onSubmit: (t) => sent.push(t), onCommand() {}, onQuit: () => sent.push("quit"),
+    });
+    const send = async (s) => { fakeIn.write(s); await new Promise((r) => setTimeout(r, 40)); };
+    const tries = ["@g\\tgo\\r", "@h\\rgo\\r", "@\\x1b[B\\tgo\\r", "@helium\\r", "@josh\\r", "see READ\\tok\\r", "sr\\tru\\t\\r", "src/r\\t\\x1b[B\\t\\r", "src/my\\ta\\t\\r", "readme\\t\\r", ".e\\t\\r", "no such\\t\\r", "@src/ro\\t\\r"];
+    for (const keys of tries) for (const key of keys.match(/\\x1b\\[B|[^]/g)) await send(key);
+    sent.push(out.includes("everyone"));
+    composer.close({ keep: false });
+    process.stderr.write(JSON.stringify(sent));
+  `;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stderr), ["@gemini go", "@gemini go", "@all go", "@gemini", "@josh", "see README.md ok", "src/run.js", "src/run.js", "src/my dir/a.txt", "README.md", ".env", "no such", "@src/room.js", true]);
+});

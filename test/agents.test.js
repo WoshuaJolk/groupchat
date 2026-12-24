@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AGENTS } from "../src/agents.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { AGENTS, agyChatRules, POWERSHELL_CHAT } from "../src/agents.js";
 import { BROWSER } from "../src/browser.js";
 
 test("Claude preapproves chat messages and reads without preapproving jobs", () => {
@@ -10,6 +13,33 @@ test("Claude preapproves chat messages and reads without preapproving jobs", () 
   assert.deepEqual(args.slice(start + 1), [
     "Bash(groupchat say *)", "Bash(groupchat read)", "Bash(groupchat wait *)", `mcp__${BROWSER}`,
   ]);
+});
+
+test("on Windows Gemini may post, read and wait, and nothing can be added to that", () => {
+  const allowed = (s) => POWERSHELL_CHAT.some((rule) => new RegExp(`^(?:${rule})$`).test(s));
+  const encoding = "$OutputEncoding = [Text.UTF8Encoding]::new($false)\n";
+  const post = (s) => `${encoding}@'\n${s}\n'@ | groupchat say`;
+  for (const s of [post("hi"), post("it's $x; (fine)\n\n'quoted' and ’@ inside"), post("a\r\nb").replaceAll("\n", "\r\n").replaceAll("\r\r", "\r"), "'it''s ok' | groupchat say",
+    "groupchat say 'hi'", "groupchat read", "groupchat wait", "groupchat wait --timeout 60\n"]) assert.ok(allowed(s), s);
+  for (const s of [`${post("hi")}; rm x`, `${post("hi")}\nrm x`, post("hi\n'@; rm x; @'\nho"), post("hi\n’@; rm x; @'\nho"), post("hi\r'@; rm x; @'\rho"), `rm x; ${post("hi")}`,
+    'groupchat say "$(rm x)"', "groupchat say 'a’; rm x; ’b'", "groupchat say hi; rm x", "groupchat read; rm x", "groupchat wait --timeout 5; rm x", "groupchat run 'rm x'", "@\"\n$(rm x)\n\"@ | groupchat say"]) assert.ok(!allowed(s), s);
+});
+
+test("the rules for the chat are added to the user's own, or left out if those cannot be read", () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "groupchat-agy-")), "settings.json");
+  const rules = POWERSHELL_CHAT.map((rule) => `command(regex:${rule})`);
+  const given = () => JSON.parse(agyChatRules(file)[1]);
+  assert.deepEqual(given(), { permissions: { allow: rules } });
+  fs.writeFileSync(file, JSON.stringify({ model: "x", permissions: { allow: ["command(gh)"], deny: ["command(rm)"] } }));
+  assert.deepEqual(given(), { permissions: { allow: ["command(gh)", ...rules], deny: ["command(rm)"] } });
+  fs.writeFileSync(file, "{ // mine");
+  assert.deepEqual(agyChatRules(file), []);
+});
+
+test("Gemini says when it was refused something, although its turn is a success", () => {
+  const { parse } = AGENTS.gemini;
+  assert.deepEqual(parse({ event: "result", result: { status: "SUCCESS", denied_actions: [{ action: "command" }] } }), { refused: true });
+  assert.deepEqual(parse({ event: "result", result: { status: "SUCCESS" } }), {});
 });
 
 test("Grok preapproves chat messages, and takes the prompt on stdin", () => {

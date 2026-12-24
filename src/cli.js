@@ -19,7 +19,8 @@ const HELP = `Put Gemini, Claude, Codex and Grok on the same problem.
   groupchat settings                       choose models, effort, permissions and your name
   groupchat update                         get the latest version
 
-While it is open: ↓ for the menu, / for commands
+While it is open: ↓ for the menu, / for commands, @ to call on someone, tab to
+complete names and paths, and ctrl-j (or \\ and then enter) for a new line
 
 Options
   -a, --agents LIST    who takes part (default: codex,claude,gemini,grok)
@@ -156,7 +157,7 @@ async function showLog() {
   const room = Room.latest(process.cwd());
   if (!room) throw new Error("no conversations in this directory");
   await detectBackground();
-  console.log(message({ from: USER, text: room.info.problem }));
+  console.log(message({ from: USER, text: room.info.problem, shown: room.info.shown, handles: room.info.handles, off: room.info.off }));
   for (const m of room.messages().filter((m) => !m.to)) console.log(message(m));
 }
 

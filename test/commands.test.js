@@ -5,11 +5,11 @@ import { widthOf } from "../src/width.js";
 
 test("commands are recognised, and the ones that fit are listed", () => {
   assert.deepEqual(["/update", "/STOP ", "/up", "/update now", "update", "/usr/bin"].map(isCommand), [true, true, false, false, false, false]);
-  assert.deepEqual(matching("/"), ["/update", "/new", "/resume", "/copy", "/stop", "/quit"]);
+  assert.deepEqual(matching("/"), ["/update", "/new", "/resume", "/copy", "/login", "/stop", "/quit"]);
   assert.deepEqual(matching("/u"), ["/update"]);
   assert.deepEqual([matching(""), matching("/usr/bin"), matching("what about /u")], [[], [], []]);
   assert.deepEqual(commandRows("/s", 0), ["  /stop     stop everyone"]);
-  assert.equal(commandRows("/", 1).length, 6);
+  assert.equal(commandRows("/", 1).length, 7);
   assert.deepEqual(commandRows("hello", 0), []);
 });
 

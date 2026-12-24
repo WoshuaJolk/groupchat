@@ -76,3 +76,25 @@ test("a file in a temporary folder is copied, as it may soon be gone", () => {
   fs.rmSync(file);
   assert.equal(fs.readFileSync(press(ed, "return").match(/\((.*)\)/)[1], "utf8"), "Screenshot.png");
 });
+
+test("a long paste shows as its size, and is sent in full", () => {
+  const ed = createEditor();
+  const lines = (n) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n");
+  paste(ed, lines(8));
+  assert.equal(ed.text, lines(8));
+  ed.clear();
+  type(ed, "fix this ");
+  paste(ed, `${lines(12)}\n`);
+  type(ed, "please");
+  assert.equal(ed.text, "fix this [Pasted 12 lines] please");
+  assert.equal(press(ed, "return"), `fix this \n${lines(12)}\n please`);
+  assert.equal(ed.brief, "fix this [Pasted 12 lines] please");
+  paste(ed, lines(12).toUpperCase());
+  assert.equal(ed.text, "[Pasted 12 lines 2] ");
+  press(ed, "backspace");
+  press(ed, "backspace");
+  assert.equal(ed.text, "");
+  paste(ed, "x".repeat(1200));
+  assert.equal(ed.text, "[Pasted 1200 characters] ");
+  assert.equal(press(ed, "return"), "x".repeat(1200));
+});

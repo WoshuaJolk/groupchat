@@ -1,9 +1,12 @@
 // One adapter per CLI: how to start or resume a headless turn, and how to read
-// its JSON event stream. parse() returns { session?, actions?, error?,
+// its JSON event stream. parse() returns { session?, actions?, error?, refused?,
 // context? }; for actions see activity.js.
 //
 // `browser` is a folder from browser.js.
 // `compact` is { percent, window }: how full the context may get, and its size.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { toolKind } from "./activity.js";
 import { BROWSER, browserConfig, browserServer } from "./browser.js";
 
@@ -21,6 +24,30 @@ const codexBrowser = (dir) => {
     `mcp_servers.${BROWSER}.default_tools_approval_mode="approve"`,
   ].flatMap((setting) => ["-c", setting]);
 };
+
+// Where agy has no sandbox, as on Windows before 11 24H2, it refuses every command
+// that it cannot ask about, the ones to talk in the chat included. So those are
+// allowed by name. On Windows a rule has to match the whole command, and only
+// text that PowerShell takes literally may be in it. It has five kinds of '.
+const QUOTE = "'\u2018\u2019\u201a\u201b";
+const LINE = `(?:[^${QUOTE}\\r\\n][^\\r\\n]*|[${QUOTE}](?:[^@\\r\\n][^\\r\\n]*)?)?`;
+const HERE_STRING = `@'[ \\t]*\\r?\\n(?:${LINE}\\r?\\n)*'@`;
+const STRING = `'(?:[^${QUOTE}]|'')*'`;
+export const POWERSHELL_CHAT = [
+  `(?:\\$OutputEncoding = \\[Text\\.UTF8Encoding\\]::new\\(\\$false\\)\\s*[;\\n]\\s*)?(?:${HERE_STRING}|${STRING}) \\| groupchat say\\s*`,
+  `groupchat say ${STRING}\\s*`, "groupchat read\\s*", "groupchat wait(?: --timeout \\d+)?\\s*",
+];
+// These would replace the user's own rules, so they are added to them. If those
+// cannot be read, nothing is changed, as some may be there to forbid something.
+export function agyChatRules(file = path.join(os.homedir(), ".gemini/antigravity-cli/settings.json")) {
+  try {
+    const { permissions = {} } = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
+    const allow = [...(permissions.allow ?? []), ...POWERSHELL_CHAT.map((rule) => `command(regex:${rule})`)];
+    return ["--settings", JSON.stringify({ permissions: { ...permissions, allow } })];
+  } catch {
+    return [];
+  }
+}
 
 // Codex may write in the project folder only, and use the internet like the others.
 const CODEX_SANDBOX = [
@@ -108,7 +135,7 @@ export const AGENTS = {
       // which is how the agent's shell knows its room and name.
       const args = ["--no-server", "--output-format", "stream-json", "--add-dir", browser];
       if (skipPermissions) args.push("--dangerously-skip-permissions");
-      else args.push("--mode", "auto");
+      else args.push("--mode", "auto", ...(process.platform === "win32" ? agyChatRules() : []));
       if (model) args.push("--model", model);
       // agy rejects an effort alongside a model name that already includes one.
       if (effort && !/-(low|medium|high|xhigh)$/.test(model ?? "")) args.push("--effort", effort);
@@ -128,6 +155,7 @@ export const AGENTS = {
       // agy does not say how large the window is, only how much is in it.
       const u = step?.usage;
       if (u) out.context = { used: (u.input_tokens ?? 0) + (u.cache_read_tokens ?? 0) + (u.output_tokens ?? 0) };
+      if (e.event === "result" && e.result?.denied_actions?.length) out.refused = true; // still a "SUCCESS"
       if (e.event === "result" && e.result?.status !== "SUCCESS") out.error = e.result?.error ?? e.result?.status;
       return out;
     },

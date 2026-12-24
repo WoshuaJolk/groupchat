@@ -579,3 +579,102 @@ test("it updates with whatever installed it", () => {
   }
   assert.equal(how("/home/me/.npm/_npx/1a2b/node_modules/groupchat.sh"), null);
 });
+
+test("an agent that was refused permission to post does not just look silent", () => {
+  const r = session(tmp(), "refused");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.stdout.match(/Gemini did not reply: it was refused permission/g)?.length, 1, r.stdout);
+  assert.doesNotMatch(session(tmp(), "ok").stdout, /did not reply/);
+});
+
+test("calling on an agent by its model reaches it, under its own name", () => {
+  const cwd = tmp();
+  const r = spawnSync(BIN, ["@neon solve it"], { cwd, env: env({ STUB_MODE: "ok" }), encoding: "utf8", input: "", timeout: 60_000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const { problem, shown, handles } = Room.latest(cwd).info;
+  assert.deepEqual([problem, shown, handles], ["@gemini solve it", "@neon solve it", { neon: "gemini" }]);
+  const log = spawnSync(BIN, ["log"], { cwd, env: env({}), encoding: "utf8" }).stdout;
+  assert.ok(log.includes("@neon solve it") && !log.includes("@gemini"), log);
+  assert.deepEqual(Room.latest(cwd).messages().map((m) => m.from), ["gemini"]);
+});
+
+for (const [mode, account] of [["ok", "new@example.com"], ["giveup", "old@example.com"]]) test(`/login ${mode === "ok" ? "switches an agent to another account" : "keeps the account if the user gives up"}`, { timeout: 30_000 }, async (t) => {
+  const cwd = tmp();
+  const accounts = tmp();
+  const child = spawn(process.execPath, ["--import", path.join(root, "test/stubs/terminal.js"), BIN, "--agents", "claude"], {
+    cwd, env: env({ STUB_MODE: mode, STUB_SIGNED_OUT: accounts, NO_COLOR: "1", GROUPCHAT_SETTINGS: path.join(tmp(), "settings.json") }), stdio: ["pipe", "pipe", "inherit"],
+  });
+  const exit = once(child, "exit");
+  t.after(async () => { child.kill(); await exit; });
+  let output = "";
+  child.stdout.on("data", (chunk) => { output += chunk; });
+  const waitFor = async (predicate) => {
+    for (let i = 0; i < 200 && !predicate(); i++) await delay(30);
+    assert.ok(predicate(), output.slice(-2000));
+  };
+  const login = async (email) => {
+    output = "";
+    for (let i = 0; i < 20 && !output.includes(`(now ${email})`); i++) {
+      child.stdin.write("\x1b[C"); // closes the list
+      await delay(100);
+      child.stdin.write("/login\r");
+      await delay(200);
+    }
+    assert.ok(output.includes(`use another account (now ${email})`), output.slice(-2000));
+  };
+  await waitFor(() => output.includes("Claude"));
+  await login("old@example.com");
+  child.stdin.write("\r");
+  await waitFor(() => output.includes("opening your browser"));
+  await delay(1200);
+  await login(account);
+  child.stdin.write("\x1b[C"); // closes the list
+  await delay(100);
+  child.stdin.write("/quit\r");
+  assert.deepEqual(await exit, [0, null]);
+});
+
+test("the user is told when someone they call on cannot hear it", { timeout: 30_000 }, async (t) => {
+  const cwd = tmp();
+  const signedOut = tmp();
+  fs.writeFileSync(path.join(signedOut, "agy"), "");
+  const child = spawn(process.execPath, ["--import", path.join(root, "test/stubs/terminal.js"), BIN, "--agents", "claude,gemini"], {
+    cwd, env: env({ STUB_MODE: "ok", STUB_SIGNED_OUT: signedOut, NO_COLOR: "1" }), stdio: ["pipe", "pipe", "inherit"],
+  });
+  const exit = once(child, "exit");
+  t.after(async () => { child.kill(); await exit; });
+  let output = "";
+  child.stdout.on("data", (chunk) => { output += chunk; });
+  const says = async (message, expected) => {
+    output = "";
+    for (let i = 0; i < 100 && !output.includes(expected); i++) {
+      if (i % 20 === 0) child.stdin.write(`${message}\r`); // it may not know yet
+      await delay(30);
+    }
+    assert.ok(output.includes(expected), output.slice(-1500));
+  };
+  await says("@gemini hi", "Gemini isn't connected, use /login");
+  await says("@codex hi", "Codex isn't in this chat");
+  const last = () => Room.latest(cwd).messages().findLast((m) => m.from === "you");
+  assert.deepEqual(last().off, ["codex"]);
+  await says("@gemini again", "Gemini isn't connected, use /login");
+  assert.deepEqual(last().off, ["gemini"]);
+  await says("@haiku hi", "Claude is running Opus 9, press ↓ to change it");
+  await delay(200);
+  assert.ok(Room.latest(cwd).messages().some((m) => m.from === "you" && m.text === "@haiku hi")); // sent all the same
+  output = "";
+  child.stdin.write("@");
+  await delay(200);
+  for (const row of [/@claude +Opus 9/, /@opus +Opus 9/, /@all +everyone/]) assert.match(output, row);
+  child.stdin.write("\x7f");
+  await delay(100);
+  output = "";
+  child.stdin.write("@opus thanks\r");
+  await delay(400);
+  assert.doesNotMatch(output, /isn't|is running/);
+  const { text, shown, handles, off } = last();
+  assert.deepEqual([text, shown, handles, off], ["@claude thanks", "@opus thanks", { opus: "claude" }, undefined]);
+  child.stdin.write("/quit\r");
+  assert.deepEqual(await exit, [0, null]);
+  assert.match(spawnSync(BIN, ["@haiku hi", "--agents", "claude"], { cwd: tmp(), env: env({ STUB_MODE: "ok" }), encoding: "utf8", input: "" }).stdout, /Claude is running Opus 9/);
+});

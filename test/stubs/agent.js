@@ -109,6 +109,10 @@ if (mode === "quota" && me === "codex") {
   }
 }
 if (mode === "crash" && me === "gemini") process.exit(3);
+if (mode === "refused" && me === "gemini") {
+  emit({ event: "result", result: { status: "SUCCESS", response: "", denied_actions: [{ action: "command" }] } });
+  process.exit(0);
+}
 if (mode === "silent") process.exit(0);
 if (mode === "forgetful" && !prompt.includes("Nobody has answered")) process.exit(0);
 if (mode === "slow") await new Promise((r) => setTimeout(r, me === "claude" ? 1000 : me === "codex" ? 1500 : 2500));

@@ -10,7 +10,7 @@ import { createComposer } from "./composer.js";
 import { jobs, killJobs } from "./jobs.js";
 import { createMenu, describeAgents } from "./menu.js";
 import { kickoff, UNHEARD, YOUR_BROWSER, wake } from "./prompt.js";
-import { callsOn, mention, USER, Room, title } from "./room.js";
+import { address, anyOf, calledIn, callsOn, handlesOf, mention, USER, Room, title } from "./room.js";
 import { loadSettings, resolve, saveChoice, saveShared, userName } from "./settings.js";
 import * as style from "./style.js";
 import { adopt, begin } from "./turn.js";
@@ -21,6 +21,7 @@ const { dim, red } = style;
 
 const BIN_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "bin");
 const POLL_MS = 250;
+const UNHEARD_MS = 6000; // to read why someone was not reached
 const MAX_FAILURES = 2;
 const LEAD_GRACE_MS = 8000;
 const MAX_MESSAGES = 200; // between agents, without a word from the user
@@ -92,6 +93,43 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   const isCalled = (seat) => room.unread(seat.name).some((m) => m.from === USER && callsOn(seat.name, m.text));
   const leadIsOnIt = () => !answered() && lead && canLead(lead) && (!lead.ready || !isFree(lead) || lead.next || hasMail(lead));
   const catalogs = {};
+  // The models they run with now, which they can be called on by too.
+  const handles = () => Object.fromEntries(names.flatMap((n) => handlesOf(resolve(n, choices, catalogs).model).map((h) => [h, n])).reverse());
+  const people = () => {
+    const here = names.filter((n) => status[n] === "on");
+    const row = (called, n) => ({ label: `@${called}`, note: resolve(n, choices, catalogs).label });
+    return [
+      ...here.map((n) => row(n, n)), { label: "@all", note: "everyone" },
+      ...Object.entries(handles()).filter(([h, n]) => here.includes(n) && /^[a-z]+$/.test(h)).reverse().map(([h, n]) => row(h, n)),
+    ];
+  };
+  const off = () => Object.keys(AGENTS).filter((n) => !names.includes(n) || (status[n] && status[n] !== "on"));
+  // How the chat shows a message to the agents: as the user typed it.
+  const asTyped = (typed, text) => {
+    const missing = off().filter((n) => mention(n).test(address(typed, handles())));
+    return { ...(typed !== text && { shown: typed, handles: calledIn(typed, handles()) }), ...(missing.length && { off: missing }) };
+  };
+  // Why nobody hears one of the calls in a message, if so.
+  const unheard = (typed) => {
+    const text = address(typed, handles());
+    const called = (n) => mention(n).test(text);
+    const gone = Object.keys(AGENTS).find((n) => !names.includes(n) && called(n));
+    if (gone) return `${title(gone)} isn't in this chat`;
+    const off = names.find((n) => status[n] && status[n] !== "on" && called(n));
+    if (off) return `${title(off)} isn't connected, use /login`;
+    const now = handles();
+    for (const n of names) {
+      if (status[n] !== "on" || !Array.isArray(catalogs[n])) continue;
+      const others = Object.fromEntries(catalogs[n].flatMap((m) => handlesOf(m.id)).filter((h) => !now[h]).map((h) => [h, n]));
+      if (Object.keys(others).length && called(anyOf(others))) return `${title(n)} is running ${resolve(n, choices, catalogs).label}, press ↓ to change it`;
+    }
+    return null;
+  };
+  let typed = {}; // the opening question
+  if (problem) {
+    typed = asTyped(problem, address(problem, handles()));
+    problem = address(problem, handles());
+  }
   const meters = createMeters(names);
   const resumed = Boolean(room);
   let updating = false;
@@ -177,6 +215,8 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     const meter = meters.of(seat.name);
     const compact = { percent: choices.compactAt, window: listed ?? meter.windows[model] };
 
+    const said = room.messages().length;
+    let refused = false;
     const onLine = (line) => {
       let event;
       try { event = JSON.parse(line); } catch { return; }
@@ -189,6 +229,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
       seat.waiting = actions.some((a) => /\bgroupchat wait\b/.test(a.what));
       noteActions(seat, actions);
       if (got.error) seat.error = String(got.error);
+      if (got.refused) refused = true;
       if (got.jobs !== undefined) {
         if (!seat.jobs) seat.jobsSince = Date.now();
         seat.jobs = got.jobs;
@@ -219,6 +260,10 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
       if (seat.name === "codex" && seat.session) meter.context = codexContext(seat.session) ?? meter.context;
       if (seat.name === "grok" && seat.session) meter.context = grokContext(seat.session) ?? meter.context ?? { used: null };
       if (interactive) checkQuota(seat.name);
+      // Or it would look as if it had nothing to say.
+      const spoke = room.messages().slice(said).some((m) => m.from === seat.name);
+      if (refused && !spoke && !seat.refused) out(dim(`${title(seat.name)} did not reply: it was refused permission to use a tool`));
+      seat.refused = refused && !spoke;
       // The exit code of one that was picked up is not known.
       if ((code === 0 || running || seat.resting) && !seat.error) {
         seat.failures = 0;
@@ -381,11 +426,15 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   };
   const onConnect = async (name, options) => {
     if (signingIn) return;
+    // It cannot carry on with the account it is about to lose.
+    const switching = status[name] === "on";
+    if (switching) depart(name);
     signingIn = true;
     const seat = seats.find((s) => s.name === name);
     seat.ready = false;
     seat.loading = null;
-    const now = await connect(name, composer.lend, options);
+    let now = await connect(name, composer.lend, options);
+    if (switching && now === "disconnected") now = "on"; // given up, so back with the account it had
     signingIn = false;
     status[name] = now;
     composer.repaint(); // the header too
@@ -393,8 +442,17 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     setOff(name, false);
     await join(name);
   };
-  const menu = createMenu({ names, choices, catalogs, meters, status, accounts, onChange, onConnect, onDisconnect });
-  const setup = createSetup({ names, status, onConnect, onDone: () => { composer.repaint(); setUp?.(); } });
+  // What /login offers.
+  const logins = () => names.filter((n) => status[n]).flatMap((n) => {
+    const row = (text, another = false) => ({ name: n, label: title(n), text, another });
+    const email = accounts[n];
+    if (status[n] === "on") return [row(`use another account${email ? ` (now ${email})` : ""}`, true)];
+    if (status[n] === "disconnected") return [row(`connect ${email ?? ""}`), row("use another account", true)];
+    return [row(status[n] === "not installed" ? "install and sign in" : "sign in")];
+  });
+  const onCopy = (text) => composer.copyText(text);
+  const menu = createMenu({ names, choices, catalogs, meters, status, accounts, onChange, onConnect, onDisconnect, onCopy });
+  const setup = createSetup({ names, status, onConnect, onCopy, onDone: () => { composer.repaint(); setUp?.(); } });
   const describe = () => describeAgents(names, choices, catalogs, meters, summary, status);
   const footer = (width) => style.footer({
     names, status, agents: describe(), skipPermissions: choices.skipPermissions, browser: choices.browser,
@@ -422,6 +480,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   });
   Promise.all(checks).then(() => haveConnection(false));
   let loaded = false;
+  const given = problem; // rather than typed in the chat
   Promise.all(seats.map((seat, i) => prepare(seat, async () => {
     const name = seat.name;
     await checks[i];
@@ -430,25 +489,36 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   }).then(wakeScheduler))).then(() => {
     loaded = true;
     wakeScheduler();
+    const why = given && !stopReason && unheard(given);
+    if (why && composer) composer.flash(why, UNHEARD_MS);
+    else if (why && !why.includes("/login")) out(dim(why)); // who is away has been said
   });
   await background;
   if (interactive) {
+    let told = false; // that the last message did not reach someone
     const asked = new Promise((resolve) => { firstMessage = resolve; });
     composer = createComposer({
+      cwd,
+      people,
+      handles,
+      off,
       footer,
       menu,
       setup,
       hidden: () => !checked && !names.some((n) => status[n] === "on"),
       working: (width) => style.working(active(), frame, width),
       placeholder: () => (room ? "message everyone or @ an agent" : "what should they work on?"),
-      onSubmit: (text) => {
-        if (!room) return firstMessage(text);
+      onSubmit: (text, brief) => {
+        const why = unheard(brief ?? text);
+        if (why || told) composer.flash(why, UNHEARD_MS);
+        told = Boolean(why);
+        if (!room) { typed = asTyped(brief ?? text, text); return firstMessage(text); }
         paused = false;
         openingPending = false;
         openingCalls.clear();
         renew();
         chooseLead(text);
-        room.post(USER, text, { name: userName(choices) });
+        room.post(USER, text, { name: userName(choices), ...asTyped(brief ?? text, text) });
         wakeScheduler();
       },
       onCommand: (name) => {
@@ -457,11 +527,16 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
           const last = room?.messages().findLast((m) => m.kind === "say" && m.from !== USER);
           return last ? composer.copyReply(last.text) : composer.flash("nothing to copy yet");
         }
+        if (name === "/login") {
+          const rows = logins();
+          if (!rows.length) return composer.flash("still checking who is signed in");
+          return composer.choose(rows, (i) => onConnect(rows[i].name, { another: rows[i].another }), "choose");
+        }
         if (name === "/new") return room && stop("new");
         if (name === "/resume") {
           const rooms = Room.all(cwd).filter((r) => r.dir !== room?.dir);
           if (!rooms.length) return composer.flash("no older chats here");
-          return composer.choose(rooms.map((r) => ({ at: r.used, text: r.info.problem })), (i) => {
+          return composer.choose(rooms.map((r) => ({ at: r.used, text: r.info.shown ?? r.info.problem })), (i) => {
             older = rooms[i];
             stop("open");
             firstMessage(null);
@@ -512,16 +587,16 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
   }
 
   const topic = room?.info.problem ?? problem;
-  room ??= Room.create(cwd, { problem, agents: names });
+  room ??= Room.create(cwd, { problem, ...typed, agents: names });
   for (const seat of seats) if (seat.ready) bindAccount(seat);
   if (interactive) following = setInterval(followOthers, 1000);
   composer?.touchUp(style.typingAt, style.typing({ names, status }));
-  if (interactive) out(style.message({ from: USER, kind: "say", text: topic }));
+  if (interactive) out(style.message({ from: USER, kind: "say", text: topic, shown: room.info.shown, handles: room.info.handles, off: room.info.off }));
   if (resumed) {
     renew();
     room.touch();
     flush();
-    if (problem) room.post(USER, problem, { name: userName(choices) });
+    if (problem) room.post(USER, problem, { name: userName(choices), ...typed });
   }
   // Whoever was working when it was updated has carried on meanwhile.
   const handover = resumed ? room.takeOver() : {};

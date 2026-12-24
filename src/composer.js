@@ -1,16 +1,21 @@
 // The input line at the bottom of a session. createEditor() is the text being
 // typed; createComposer() keeps it pinned below the scrolling conversation.
-import { chatRows, commandRows, isCommand, matching } from "./commands.js";
+import { chatRows, commandRows, isCommand, matching, offerRows } from "./commands.js";
+import { namesFor, pathsFor, shared } from "./complete.js";
 import { clean, command, dim, highlight, icon, mentions, pill } from "./style.js";
 import { createFiles } from "./files.js";
 import { createInput, copy } from "./input.js";
 import { excerpts } from "./markdown.js";
+import { address } from "./room.js";
 import { createView } from "./view.js";
 import { cells, clip, graphemes, pick, widthOf } from "./width.js";
 
 const MAX_ROWS = 8;
+const MODIFIED_ENTER = /^\x1b\[13;[2-8]u$/; // from terminals that tell it from enter
 
-export function createEditor() {
+// `handles` gives the other names agents go by (see address()), and `off` those
+// who are not here.
+export function createEditor({ handles = () => ({}), off = () => [] } = {}) {
   let before = "";
   let after = "";
   let pasting = false;
@@ -20,6 +25,7 @@ export function createEditor() {
   const history = [];
   let at = 0; // position in history; history.length is the draft
   let draft = "";
+  let brief = ""; // the last message sent, as typed, which is how the chat shows it
   let top = 0; // the first row showing
   let wrapped = 80; // the width it was last shown at
   let range = null; // what is selected, as [from, to] in the text; the cursor is at one end
@@ -79,14 +85,17 @@ export function createEditor() {
       return null;
     }
     const isReturn = k.name === "return";
-    if (k.name === "enter" || (isReturn && k.meta)) { cut(); insert("\n"); } // ctrl-j, option-enter
+    if (k.name === "enter" || (isReturn && k.meta) || MODIFIED_ENTER.test(k.sequence)) { cut(); insert("\n"); } // ctrl-j, option-enter
+    // For terminals where those do something else: \ and then enter.
+    else if (isReturn && !chosen && before.endsWith("\\")) before = `${before.slice(0, -1)}\n`;
     else if (isReturn) {
       const text = (before + after).trim();
       if (!text) return null;
       history.push(text);
       at = history.length;
       set("");
-      return files.expand(text);
+      brief = files.expand(text, { brief: true });
+      return files.expand(address(text, handles()));
     } else if (chosen && (["backspace", "delete"].includes(k.name) || (k.ctrl && ["w", "d", "u", "k"].includes(k.name)))) cut();
     else if (chosen && !k.meta && (k.name === "left" || k.name === "right")) moveTo(chosen[k.name === "left" ? 0 : 1]);
     else if ((k.ctrl && k.name === "w") || (k.meta && k.name === "backspace")) before = before.slice(0, wordLeft());
@@ -192,6 +201,10 @@ export function createEditor() {
     view,
     clear: () => { pasting = false; set(""); },
     fill: set,
+    // Puts `text` in place of what is between `from` and the cursor.
+    complete(from, text) { unselect(); before = before.slice(0, from) + text; },
+    get before() { return before; },
+    get brief() { return brief; },
     // `row` and `col` are of the rows showing, from 0.
     press(row, col) { unselect(); anchor = charAt(row, col); held = { row, col }; moveTo(anchor[0]); },
     drag,
@@ -202,7 +215,7 @@ export function createEditor() {
     // Whether the mouse is held past the rows showing, with more that way.
     get edge() { return Boolean(held) && (held.row < 0 ? top > 0 : held.row >= MAX_ROWS && top + MAX_ROWS < layout(wrapped).rows.length); },
     get selection() { return range ? (before + after).slice(...range) : ""; },
-    paint: (row) => mentions(row, (s) => files.paint(s, command)),
+    paint: (row) => mentions(row, (s) => files.paint(s, command), undefined, handles(), off()),
     get text() { return before + after; },
     get pasting() { return pasting; },
     // Nothing further down to move to, in the text or in the history.
@@ -250,10 +263,11 @@ const PULL_ROWS = 5; // at most, each time
 
 // Owns the terminal while a session runs. The conversation starts at the top and
 // scrolls; the block always stays on the last rows. While `setup` is open it
-// takes the place of the block, right under the text.
-export function createComposer({ footer, menu, setup = {}, hidden = () => false, working = () => "", placeholder, onSubmit, onCommand, onQuit }) {
+// takes the place of the block, right under the text. `people` are those that
+// can be called on; see namesFor().
+export function createComposer({ cwd = process.cwd(), people = () => [], handles, off, footer, menu, setup = {}, hidden = () => false, working = () => "", placeholder, onSubmit, onCommand, onQuit }) {
   const { stdin, stdout } = process;
-  const editor = createEditor();
+  const editor = createEditor({ handles, off });
   const view = createView();
   let shown = []; // the rows as they are on the screen
   let height = 0; // of the block
@@ -261,6 +275,7 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
   let busy = false; // whether the block has a row saying who is working
   let queued = false;
   let picked = null; // which command is picked out while one is being typed
+  let offer = null; // what tab can fill in, as { from, options, picked, path }
   let choice = null; // { chats, picked, onPick, verb } while an older chat, or something else, is being chosen
   let closed = false;
   let lent = false; // the terminal is in use by another program
@@ -277,7 +292,7 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
     const who = working(columns);
     busy = Boolean(who);
     const bare = setup.open || hidden();
-    const block = setup.open ? { lines: ["", ...setup.lines().map((l) => clip(l, columns))], row: 0, col: 0 } : bare ? { lines: [""], row: 0, col: 0 } : render(editor, { footer: footer(columns), commands: choice ? chatRows(choice.chats, choice.picked, columns) : picking() ? commandRows(editor.text, picked, columns) : [], menu: menu.lines(columns), working: who, placeholder: choice ? `↑↓ choose  enter ${choice.verb}  esc back` : placeholder(), columns });
+    const block = setup.open ? { lines: ["", ...setup.lines().map((l) => clip(l, columns))], row: 0, col: 0 } : bare ? { lines: [""], row: 0, col: 0 } : render(editor, { footer: footer(columns), commands: choice ? chatRows(choice.chats, choice.picked, columns) : picking() ? commandRows(editor.text, picked, columns) : offer && !menu.open ? offerRows(offer.options, offer.picked, columns) : [], menu: menu.lines(columns), working: who, placeholder: choice ? `↑↓ choose  enter ${choice.verb}  esc back` : placeholder(), columns });
     height = block.lines.length;
     field = block.input ? { ...block.input, row: rows - height + block.input.row } : null;
     const lines = view.show(columns, rows - height);
@@ -309,9 +324,10 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
     refresh();
   };
 
+  // Without a text it takes away the last one.
   const flash = (text, ms = 1500) => {
     clearTimeout(flashed?.timer);
-    flashed = { text, timer: setTimeout(() => { flashed = null; refresh(); }, ms) };
+    flashed = text && { text, timer: setTimeout(() => { flashed = null; refresh(); }, ms) };
     refresh();
   };
 
@@ -354,11 +370,25 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
     }
     refresh();
   };
+  const accept = () => {
+    editor.complete(offer.from, offer.options[offer.picked].text);
+    offer = null;
+  };
+  // Tab goes as far as is certain, and then through what is left to choose from.
+  const complete = () => {
+    if (offer) return accept();
+    const found = pathsFor(editor.before, cwd);
+    if (!found) return;
+    offer = { ...found, picked: 0, path: true };
+    if (offer.options.length === 1) return accept();
+    const sure = shared(offer.options);
+    if (sure.length >= editor.before.length - offer.from) editor.complete(offer.from, sure);
+  };
   const onKey = (str, k) => {
     view.unselect();
     if (editor.pasting && !(k.ctrl && k.name === "c")) {
       editor.key(str, k);
-      picked = null;
+      picked = offer = null;
       return refresh();
     }
     if (k.name === "pageup" || k.name === "pagedown") {
@@ -390,6 +420,13 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
       if (k.name === "tab" || (k.name === "return" && !k.meta)) editor.fill(fits[picked]);
       if (k.name === "tab") { picked = 0; return refresh(); }
     }
+    if (offer && !menu.open) {
+      const by = { up: -1, down: 1 }[k.name];
+      if (by) { offer.picked = (offer.picked + by + offer.options.length) % offer.options.length; return refresh(); }
+      if (k.name === "escape") { offer = null; return refresh(); }
+      if (k.name === "return" && !k.meta) { accept(); return refresh(); }
+    }
+    if (k.name === "tab") { if (!menu.open && !k.shift) complete(); return refresh(); }
     if (k.name === "down" && editor.atBottom) {
       editor.unselect();
       if (view.away) view.latest();
@@ -406,13 +443,17 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
     else {
       const was = editor.text;
       const text = editor.key(str, k);
+      const typed = editor.text !== was && k.name !== "up" && k.name !== "down";
+      const again = typed && offer?.path ? pathsFor(editor.before, cwd) : null;
+      const next = again?.from === offer?.from && again ? { ...again, path: true } : typed ? namesFor(editor.before, people()) : null;
+      offer = next && { ...next, picked: 0 };
       // Not for a command brought back with the arrows, which go on to the next.
       if (editor.text !== was) picked = k.name === "up" || k.name === "down" ? null : 0;
       const name = text && /^\/[a-z]+$/i.test(text) ? text.toLowerCase() : null;
       if (text) view.latest();
       if (name === "/quit" || name === "/exit") return onQuit("quit");
       if (name) onCommand(name);
-      else if (text) onSubmit(text);
+      else if (text) onSubmit(text, editor.brief === text ? undefined : editor.brief);
     }
     refresh();
   };
@@ -469,12 +510,13 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
   process.on("exit", restore);
   draw();
   const choose = (chats, onPick, verb = "open") => { choice = { chats, picked: 0, onPick, verb }; refresh(); };
+  const copyText = (text) => { copy(text, stdout); flash("copied"); };
   // Asks which part, if the reply has a quote or code that may be all that is wanted.
   const copyReply = (reply) => {
     const parts = [{ label: "all", text: reply }, ...excerpts(reply).map(({ kind, text }) => ({ label: kind, text }))];
-    const take = (i) => { copy(parts[i].text, stdout); flash("copied"); };
+    const take = (i) => copyText(parts[i].text);
     if (parts.length > 1) choose(parts, take, "copy");
     else take(0);
   };
-  return { print, flash, choose, copyReply, refresh, repaint, touchUp, tick, lend, close };
+  return { print, flash, choose, copyText, copyReply, refresh, repaint, touchUp, tick, lend, close };
 }
