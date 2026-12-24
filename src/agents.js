@@ -132,4 +132,45 @@ export const AGENTS = {
       return out;
     },
   },
+
+  // Grok Build, xAI's own CLI. Its version 2 has no way to add a browser for one
+  // session, but it can search and read the web by itself.
+  grok: {
+    bin: "grok",
+    noBrowser: true,
+    command({ prompt, session, skipPermissions, model, effort, compact }) {
+      const args = ["--output-format", "streaming-messages-json"];
+      if (skipPermissions) args.push("--always-approve");
+      else {
+        // Without the space before the *, as Grok does not match "say <<'EOF'" with one.
+        const allowed = ["Bash(groupchat say*)", "Bash(groupchat read)", "Bash(groupchat wait*)"];
+        args.push("--permission-mode", "auto", ...allowed.flatMap((rule) => ["--allow", rule]));
+      }
+      if (model) args.push("--model", model);
+      if (effort) args.push("--effort", effort);
+      if (session) args.push("--resume", session);
+      // With nothing after -p it reads the prompt from stdin.
+      const env = {
+        GROK_AUTO_COMPACT_THRESHOLD_PERCENT: String(compact.percent),
+        GROK_SHARED_DAEMON: "0", // for the same reason as agy's --no-server
+      };
+      return { args: [...args, "-p"], stdin: prompt, env };
+    },
+    parse(e) {
+      const out = {};
+      if (e.session_id) out.session = e.session_id;
+      if (e.type === "assistant") {
+        const tools = (e.message?.content ?? []).filter((c) => c.type === "tool_use" || c.type === "server_tool_use");
+        if (tools.length) {
+          out.actions = tools.map(({ name, input }) => (name === "run_terminal_command" ? { kind: "run", what: input?.command ?? "" }
+            : { kind: name === "search_replace" ? "edit" : toolKind(name), what: input?.file_path ?? input?.target_file ?? input?.target_directory ?? input?.pattern ?? input?.query ?? input?.tool_name ?? name }));
+        }
+        const u = e.parent_tool_use_id ? null : e.message?.usage; // subagents have their own
+        const used = (u?.input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0) + (u?.output_tokens ?? 0);
+        if (used) out.context = { used }; // version 2 only says 0: see grokContext
+      }
+      if (e.type === "result" && e.is_error) out.error = e.errors?.join("\n") || e.result || e.subtype;
+      return out;
+    },
+  },
 };

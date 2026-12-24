@@ -12,6 +12,10 @@
     "icon": "◆",
     "color": "#4285F4"
   },
+  "grok": {
+    "icon": "⊘",
+    "color": "#A78BFA"
+  },
   "you": {
     "icon": "›",
     "color": "#3FB68B"

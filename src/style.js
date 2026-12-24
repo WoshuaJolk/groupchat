@@ -48,11 +48,11 @@ export function icon(who) {
 
 // Mentions stand out: in the composer, in the colour of whoever is called on.
 // `rest` is for the text around them.
-const MENTION = mention("codex|claude|gemini|all");
+const MENTION = mention("codex|claude|gemini|grok|all");
 export const mentions = (text, rest = (s) => s, paint = inOwnColor) =>
   text.split(MENTION).map((s, i) => (i % 2 ? paint(s) : s && rest(s))).join("");
 // "@all" has a letter in each one's colour.
-const inOwnColor = (s) => (/^@all$/i.test(s) ? lit("codex", s.slice(0, 2)) + lit("claude", s[2]) + lit("gemini", s[3]) : lit(s.slice(1).toLowerCase(), s));
+const inOwnColor = (s) => (/^@all$/i.test(s) ? ["codex", "claude", "gemini", "grok"].map((who, i) => lit(who, s[i])).join("") : lit(s.slice(1).toLowerCase(), s));
 const lit = (who, s) => {
   const { color } = theme[who];
   return sgr(color ? `1;${fg(rgb(color))}` : "1", s);

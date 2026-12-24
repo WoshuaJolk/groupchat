@@ -53,6 +53,11 @@ export function askClaude(subtypes, model) {
   }, () => (Object.keys(answers).length ? answers : undefined));
 }
 
+// What Grok says of itself, its models included, when an editor connects to it.
+export const askGrok = () => converse("grok", ["agent", "--no-leader", "stdio"], [
+  { jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {} } },
+], (event) => (event.id === 0 ? event.result ?? {} : undefined));
+
 export function askCodexAll(calls) {
   if (!calls.length) return Promise.resolve([]);
   const answers = {};

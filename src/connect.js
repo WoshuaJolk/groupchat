@@ -10,6 +10,8 @@ import { askCodex, run } from "./ask.js";
 // Where installers put things, which a terminal may not know about yet.
 const LOCAL_BIN = path.join(os.homedir(), ".local/bin");
 if (!(process.env.PATH ?? "").split(path.delimiter).includes(LOCAL_BIN)) process.env.PATH += path.delimiter + LOCAL_BIN;
+const GROK_BIN = path.join(process.env.GROK_HOME || path.join(os.homedir(), ".grok"), "bin");
+if (!process.env.PATH.split(path.delimiter).includes(GROK_BIN)) process.env.PATH += path.delimiter + GROK_BIN;
 const WINDOWS = process.platform === "win32";
 if (WINDOWS) for (const dir of ["Programs/OpenAI/Codex/bin", "agy/bin"]) process.env.PATH += path.delimiter + path.join(process.env.LOCALAPPDATA, dir);
 
@@ -18,8 +20,10 @@ const ACCOUNT = {
   codex: { status: ["login", "status"], login: ["login"], install: "curl -fsSL https://chatgpt.com/codex/install.sh | sh" },
   claude: { status: ["auth", "status"], login: ["auth", "login"], install: "curl -fsSL https://claude.ai/install.sh | bash" },
   gemini: { status: ["login", "--status"], login: ["login"], logout: ["logout"], install: "curl -fsSL https://antigravity.google/cli/install.sh | bash" },
+  // Grok has no status command, but says it before listing its models.
+  grok: { status: ["models"], signedOut: /^You are not authenticated/m, login: ["login"], install: "curl -fsSL https://x.ai/cli/install.sh | bash" },
 };
-const WINDOWS_INSTALL = { codex: "https://chatgpt.com/codex/install.ps1", claude: "https://claude.ai/install.ps1", gemini: "https://antigravity.google/cli/install.ps1" };
+const WINDOWS_INSTALL = { codex: "https://chatgpt.com/codex/install.ps1", claude: "https://claude.ai/install.ps1", gemini: "https://antigravity.google/cli/install.ps1", grok: "https://x.ai/cli/install.ps1" };
 export const installCommand = (name) => (WINDOWS ? `powershell -ExecutionPolicy ByPass -c "irm ${WINDOWS_INSTALL[name]} | iex"` : ACCOUNT[name].install);
 
 const EMAIL_FROM_STATUS = {
@@ -34,6 +38,7 @@ export async function check(name) {
   delete seenEmail[name];
   try {
     const out = await run(AGENTS[name].bin, ACCOUNT[name].status);
+    if (ACCOUNT[name].signedOut?.test(out)) return "signed out";
     if (EMAIL_FROM_STATUS[name]) {
       try {
         const email = EMAIL_FROM_STATUS[name](out);
@@ -52,6 +57,7 @@ const EMAIL = {
   codex: async () => (await askCodex("account/read", {}))?.account?.email,
   claude: async () => EMAIL_FROM_STATUS.claude(await run("claude", ACCOUNT.claude.status)),
   gemini: async () => EMAIL_FROM_STATUS.gemini(await run("agy", ACCOUNT.gemini.status)),
+  grok: async () => null, // it does not say
 };
 export async function account(name) {
   const cached = seenEmail[name];

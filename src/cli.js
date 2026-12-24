@@ -10,7 +10,7 @@ import { handOverChoices, loadSettings, takeOverChoices } from "./settings.js";
 import { detectBackground, message } from "./style.js";
 import { install, restart, version } from "./update.js";
 
-const HELP = `Put Gemini, Claude and Codex on the same problem.
+const HELP = `Put Gemini, Claude, Codex and Grok on the same problem.
 
   groupchat                                open, then type the problem
   groupchat "fix the flaky test in auth"   start right away (or pipe it on stdin)
@@ -22,7 +22,7 @@ const HELP = `Put Gemini, Claude and Codex on the same problem.
 While it is open: ↓ for the menu, / for commands
 
 Options
-  -a, --agents LIST    who takes part (default: codex,claude,gemini)
+  -a, --agents LIST    who takes part (default: codex,claude,gemini,grok)
   -m, --model A=M      model for one agent, e.g. -m claude=opus (repeatable)
   -e, --effort A=E     thinking effort for one agent, e.g. -e codex=high (repeatable)
       --compact-at N   compact an agent's context at N% full (default: 80)

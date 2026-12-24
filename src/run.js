@@ -15,7 +15,7 @@ import { loadSettings, resolve, saveChoice, saveShared, userName } from "./setti
 import * as style from "./style.js";
 import { adopt, begin } from "./turn.js";
 import { canStay, updateAvailable, version } from "./update.js";
-import { codexContext, createMeters, highest, loadAgent, summary } from "./usage.js";
+import { codexContext, createMeters, grokContext, highest, loadAgent, summary } from "./usage.js";
 
 const { dim, red } = style;
 
@@ -167,7 +167,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     seat.error = running?.error ?? null;
     seat.turns++;
     if (seat.child) return seat.child.send(agent.message(prompt));
-    if (!running && choices.browser === "yours" && !seat.toldBrowser) {
+    if (!running && choices.browser === "yours" && !agent.noBrowser && !seat.toldBrowser) {
       seat.toldBrowser = true;
       prompt = `${YOUR_BROWSER}\n\n${prompt}`;
     }
@@ -217,6 +217,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
       flush();
       if (stopReason || seat.halted || status[seat.name] !== "on") return finishTurn();
       if (seat.name === "codex" && seat.session) meter.context = codexContext(seat.session) ?? meter.context;
+      if (seat.name === "grok" && seat.session) meter.context = grokContext(seat.session) ?? meter.context ?? { used: null };
       if (interactive) checkQuota(seat.name);
       // The exit code of one that was picked up is not known.
       if ((code === 0 || running || seat.resting) && !seat.error) {
