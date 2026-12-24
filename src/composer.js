@@ -4,6 +4,7 @@ import { chatRows, commandRows, isCommand, matching } from "./commands.js";
 import { clean, command, dim, highlight, icon, mentions, pill } from "./style.js";
 import { createFiles } from "./files.js";
 import { createInput, copy } from "./input.js";
+import { excerpts } from "./markdown.js";
 import { createView } from "./view.js";
 import { cells, clip, graphemes, pick, widthOf } from "./width.js";
 
@@ -260,7 +261,7 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
   let busy = false; // whether the block has a row saying who is working
   let queued = false;
   let picked = null; // which command is picked out while one is being typed
-  let choice = null; // { chats, picked, onPick } while an older chat is being chosen
+  let choice = null; // { chats, picked, onPick, verb } while an older chat, or something else, is being chosen
   let closed = false;
   let lent = false; // the terminal is in use by another program
   let flashed = null; // { text, timer } while saying something in passing
@@ -276,7 +277,7 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
     const who = working(columns);
     busy = Boolean(who);
     const bare = setup.open || hidden();
-    const block = setup.open ? { lines: ["", ...setup.lines().map((l) => clip(l, columns))], row: 0, col: 0 } : bare ? { lines: [""], row: 0, col: 0 } : render(editor, { footer: footer(columns), commands: choice ? chatRows(choice.chats, choice.picked, columns) : picking() ? commandRows(editor.text, picked, columns) : [], menu: menu.lines(columns), working: who, placeholder: choice ? "↑↓ choose  enter open  esc back" : placeholder(), columns });
+    const block = setup.open ? { lines: ["", ...setup.lines().map((l) => clip(l, columns))], row: 0, col: 0 } : bare ? { lines: [""], row: 0, col: 0 } : render(editor, { footer: footer(columns), commands: choice ? chatRows(choice.chats, choice.picked, columns) : picking() ? commandRows(editor.text, picked, columns) : [], menu: menu.lines(columns), working: who, placeholder: choice ? `↑↓ choose  enter ${choice.verb}  esc back` : placeholder(), columns });
     height = block.lines.length;
     field = block.input ? { ...block.input, row: rows - height + block.input.row } : null;
     const lines = view.show(columns, rows - height);
@@ -375,7 +376,8 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
       if (by) choice.picked = (at + by + chats.length) % chats.length;
       else choice = null; // anything else goes back
       if (k.name === "return") onPick(at);
-      return refresh();
+      // Whoever goes on typing or pastes something should not lose any of it.
+      if (choice || (k.name !== "paste-start" && (k.ctrl || k.meta || !/[^\x00-\x1f\x7f]/.test(str ?? "")))) return refresh();
     }
     // The menu passes on keys it has no use for, so typing goes to the input.
     if (menu.open && menu.key(k)) return refresh();
@@ -466,6 +468,13 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
   stdout.on("resize", repaint);
   process.on("exit", restore);
   draw();
-  const choose = (chats, onPick) => { choice = { chats, picked: 0, onPick }; refresh(); };
-  return { print, flash, choose, refresh, repaint, touchUp, tick, lend, close };
+  const choose = (chats, onPick, verb = "open") => { choice = { chats, picked: 0, onPick, verb }; refresh(); };
+  // Asks which part, if the reply has a quote or code that may be all that is wanted.
+  const copyReply = (reply) => {
+    const parts = [{ label: "all", text: reply }, ...excerpts(reply).map(({ kind, text }) => ({ label: kind, text }))];
+    const take = (i) => { copy(parts[i].text, stdout); flash("copied"); };
+    if (parts.length > 1) choose(parts, take, "copy");
+    else take(0);
+  };
+  return { print, flash, choose, copyReply, refresh, repaint, touchUp, tick, lend, close };
 }

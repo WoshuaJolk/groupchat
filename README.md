@@ -19,7 +19,7 @@ groupchat uses the Codex, Claude and Gemini accounts you're already signed in to
 - each agent has a browser of its own, with none of your logins (needs Chrome); under `↓`, `@ All`, you can let them use yours instead, where they are signed in as you (not on Windows yet)
 - `↓` opens the menu: connect agents, and set models, effort, permissions, who leads and your name
 - `/update` installs the latest version and brings you back to the same chat
-- `/new` starts a fresh chat, `/resume` reopens an older one, `/copy` copies the last reply, and `/stop` stops everyone mid-task
+- `/new` starts a fresh chat, `/resume` reopens an older one, `/copy` copies the last reply or just a quote or code block in it, and `/stop` stops everyone mid-task
 - agents can edit files and run commands, with their own safety checks on unless you turn those off (`--yolo`)
 - chats are kept in `.groupchat` in the project folder, out of git
 - `/quit` leaves, and `groupchat --resume` reopens the chat

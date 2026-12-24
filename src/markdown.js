@@ -105,6 +105,40 @@ function fenceAfter(line, fence) {
   return fence ? null : mark;
 }
 
+// The quotes and code blocks in a text, as [{ kind, text }], without their marks.
+export function excerpts(text) {
+  const out = [];
+  const add = (kind, lines) => {
+    const body = lines.join("\n").replace(/^(\s*\n)+|\s+$/g, "");
+    if (body) out.push({ kind, text: body });
+  };
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const fence = fenceAfter(lines[i], null);
+    const quote = quoteAt(lines, i);
+    if (fence) {
+      const indent = lines[i].match(/^\s*/)[0].length;
+      const start = ++i;
+      while (i < lines.length && fenceAfter(lines[i], fence) === undefined) i++;
+      add("code", lines.slice(start, i).map((l) => l.slice(Math.min(indent, l.match(/^\s*/)[0].length))));
+    } else if (quote) {
+      add("quote", unquote(quote.inner));
+      i = quote.end - 1;
+    }
+  }
+  return out;
+}
+// Also without the marks of quotes within it, except in code.
+function unquote(lines) {
+  let fence = null;
+  return lines.map((line) => {
+    const after = fenceAfter(line, fence);
+    if (after !== undefined) fence = after;
+    else if (!fence) while (QUOTE.test(line)) line = line.replace(QUOTE, "$1");
+    return line;
+  });
+}
+
 export function layout(text, width) {
   const out = [];
   let fence = null;

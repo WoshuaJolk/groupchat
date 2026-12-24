@@ -25,6 +25,10 @@ test("older chats are listed with when they were used, scrolled to the one picke
   assert.match(chatRows(many, 19, 60, now).at(-1), /19d ago +chat 19/);
 });
 
+test("what is not a chat is listed with a label", () => {
+  assert.deepEqual(chatRows([{ label: "all", text: "Send this:\n> Hi" }, { label: "quote", text: "Hi" }], 1, 40), ["  all       Send this:", "  quote     Hi"]);
+});
+
 test("command and chat rows fit narrow widths and wide characters", () => {
   for (const w of [10, 14, 15, 25, 30]) {
     for (const row of commandRows("/", 0, w)) assert.ok(widthOf(row) <= w, `${w}: ${row}`);

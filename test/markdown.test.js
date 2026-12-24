@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { layout } from "../src/markdown.js";
+import { excerpts, layout } from "../src/markdown.js";
 import { widthOf } from "../src/width.js";
 
 const plain = (s, width = 80) => layout(s, width).map((l) => l.map((r) => r.text).join(""));
@@ -37,6 +37,17 @@ test("quotes get a bar on every row, and what is in them is laid out too", () =>
   for (const s of ["a > b", ">= 3", ">5", "=> x", "->", "<a> b"]) assert.deepEqual(plain(s), [s]);
   const deep = `${">".repeat(30)} ${"word ".repeat(20).trim()}`;
   for (let w = 10; w < 90; w++) for (const l of plain(deep, w)) assert.ok(widthOf(l) <= w, `${w}: ${l}`);
+});
+
+test("quotes and code blocks can be taken out on their own", () => {
+  assert.deepEqual(excerpts("just `code` and a > b\n- >= 3"), []);
+  assert.deepEqual(excerpts("Send this:\n>\n> Hi **Sam**,\n>\n> - thanks\n> > for this\n>\nor run\n```sh\n  npm i\n\n> log\n```\nok\n> two"), [
+    { kind: "quote", text: "Hi **Sam**,\n\n- thanks\nfor this" },
+    { kind: "code", text: "  npm i\n\n> log" },
+    { kind: "quote", text: "two" },
+  ]);
+  assert.deepEqual(excerpts("1. do\n   ```\n   a\n     b\n   ```\n```\n\n```\n>\n~~~\nnever closed"), [{ kind: "code", text: "a\n  b" }, { kind: "code", text: "never closed" }]);
+  assert.deepEqual(excerpts("> ```\n> > a\n> ```\n> > b"), [{ kind: "quote", text: "```\n> a\n```\nb" }]); // marks in code are code
 });
 
 test("no line is too wide and no text is lost", () => {

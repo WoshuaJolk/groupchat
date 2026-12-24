@@ -227,6 +227,44 @@ test("the mouse selects in the input, ctrl+c copies it, and typing replaces it",
   assert.deepEqual(JSON.parse(r.stderr), [0, true, "world", "hello there", true, "left menu", "quit"]);
 });
 
+test("copying a reply asks which part only if there are any, and typing on is not lost", () => {
+  const script = `
+    import { PassThrough } from "node:stream";
+    import { createComposer } from "./src/composer.js";
+    const fakeIn = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {} });
+    const fakeOut = Object.assign(new PassThrough(), { isTTY: true, rows: 20, columns: 80 });
+    Object.defineProperty(process, "stdin", { value: fakeIn });
+    Object.defineProperty(process, "stdout", { value: fakeOut });
+    let out = "";
+    fakeOut.on("data", (d) => out += d);
+    const sent = [];
+    const composer = createComposer({
+      footer: () => "", menu: { open: false, lines: () => [], enter() {}, key: () => false }, placeholder: () => "",
+      onSubmit: (t) => sent.push(t), onCommand() {}, onQuit: () => sent.push("quit"),
+    });
+    const send = async (s) => { fakeIn.write(s); await new Promise((r) => setTimeout(r, 40)); };
+    const copied = () => [...out.matchAll(/\\x1b\\]52;c;([^\\x07]*)/g)].map((m) => Buffer.from(m[1], "base64").toString());
+    const reply = "Send:\\n> Hi\\n> Sam\\n\\nor\\n\`\`\`\\nnpm i\\n\`\`\`";
+    composer.copyReply("plain");
+    await send("");
+    sent.push(copied().length, out.includes("enter copy"));
+    for (const keys of ["\\r", "\\x1b[B\\r", "\\x1b[A\\r", "\\x03", "typed\\r", "\\x1b[200~a\\rb\\x1b[201~\\r"]) {
+      composer.copyReply(reply);
+      await send("");
+      await send(keys);
+    }
+    sent.push(out.includes("enter copy"));
+    composer.close({ keep: false });
+    process.stderr.write(JSON.stringify({ copied: copied(), sent }));
+  `;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env: { ...process.env, SSH_TTY: "1" } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stderr), {
+    copied: ["plain", "Send:\n> Hi\n> Sam\n\nor\n```\nnpm i\n```", "Hi\nSam", "npm i"],
+    sent: [1, false, "typed", "a\nb", true],
+  });
+});
+
 test("emoji delete whole and count as two cells", () => {
   const ed = createEditor();
   type(ed, "a👩‍💻");

@@ -13,7 +13,7 @@ const SAMPLE = [
   { from: "codex", text: "The race is in refreshToken(): two callers both see an expired token." },
   { from: "gemini", text: "Agreed. I reproduced it 7 times in 50 runs, always when both calls land together." },
   { from: "claude", text: "Fixed in `src/auth.ts`:\n- **One in-flight promise**, shared by every caller\n- Cleared once it settles, so a failure can be retried\n\nCodex, can you try to break it?" },
-  { from: "codex", text: "> **One in-flight promise**, shared by every caller, so that two of them landing together no longer refresh the token twice\n> - Cleared once it settles, see `src/auth.ts`\n>\n> > two callers both see an expired token\n\n500 runs, no failures. Single-flight refresh is correct." },
+  { from: "codex", text: "> **One in-flight promise**, shared by every caller, so that two of them landing together no longer refresh the token twice\n> - Cleared once it settles, see `src/auth.ts`\n>\n> > two callers both see an expired token\n\n500 runs, no failures. Single-flight refresh is correct:\n```\nfor i in {1..500}; do\n  npm test -- refresh || break\ndone\n```" },
 ];
 
 if (!process.stdin.isTTY) throw new Error("settings need a terminal");
@@ -67,7 +67,7 @@ const composer = createComposer({
   onSubmit: (text) => {
     composer.print(style.message({ from: "you", text }));
   },
-  onCommand: (name) => composer.print(style.dim(`${name} works in a real chat`)),
+  onCommand: (name) => name === "/copy" ? composer.copyReply(SAMPLE.at(-1).text) : composer.print(style.dim(`${name} works in a real chat`)),
   onQuit: () => {
     composer.close();
     process.exit();

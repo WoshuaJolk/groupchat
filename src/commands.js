@@ -31,12 +31,13 @@ const ago = (at, now) => {
   return minutes < 24 * 60 ? `${Math.floor(minutes / 60)}h ago` : `${Math.floor(minutes / 60 / 24)}d ago`;
 };
 
-// A row for each of `chats`, { at, text }, scrolled to the one picked out.
+// A row for each of `chats`, { at, text }, scrolled to the one picked out. What
+// is not a chat has a `label` rather than a time.
 export function chatRows(chats, picked, columns, now = Date.now()) {
   const top = Math.max(0, Math.min(picked - Math.floor(MAX_ROWS / 2), chats.length - MAX_ROWS));
-  return chats.slice(top, top + MAX_ROWS).map(({ at, text }, i) => {
+  return chats.slice(top, top + MAX_ROWS).map(({ at, label = ago(at, now), text }, i) => {
     const raw = clean(text).trim().split("\n")[0].replace(/(\[[^\]]+\])\((<[^>]*>(?: <[^>]*>)*|[^)]*)\)/g, "$1");
     const line = clip(raw, Math.max(0, columns - 14));
-    return clip(`  ${dim(ago(at, now).padEnd(10))}${top + i === picked ? command(line) : line}`, columns);
+    return clip(`  ${dim(label.padEnd(10))}${top + i === picked ? command(line) : line}`, columns);
   });
 }

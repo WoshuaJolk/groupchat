@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 import { describe as describeAction, isChat } from "./activity.js";
 import { AGENTS } from "./agents.js";
 import { account, check, connect } from "./connect.js";
-import { copy } from "./input.js";
 import { browserFor, chromeAllowed, letGoOfChrome } from "./browser.js";
 import { createSetup } from "./setup.js";
 import { createComposer } from "./composer.js";
@@ -455,8 +454,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
         if (name === "/stop") return room && halt("everyone stopped");
         if (name === "/copy") {
           const last = room?.messages().findLast((m) => m.kind === "say" && m.from !== USER);
-          if (last) copy(last.text, process.stdout);
-          return composer.flash(last ? "copied" : "nothing to copy yet");
+          return last ? composer.copyReply(last.text) : composer.flash("nothing to copy yet");
         }
         if (name === "/new") return room && stop("new");
         if (name === "/resume") {
