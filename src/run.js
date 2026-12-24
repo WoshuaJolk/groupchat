@@ -167,7 +167,7 @@ export async function run({ problem, room = null, names, cwd, verbose, choices, 
     seat.error = running?.error ?? null;
     seat.turns++;
     if (seat.child) return seat.child.send(agent.message(prompt));
-    if (!running && choices.browser === "yours" && !seat.toldBrowser) {
+    if (!running && choices.browser === "yours" && !agent.noBrowser && !seat.toldBrowser) {
       seat.toldBrowser = true;
       prompt = `${YOUR_BROWSER}\n\n${prompt}`;
     }

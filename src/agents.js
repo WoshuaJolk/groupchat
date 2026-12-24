@@ -5,7 +5,7 @@
 // `browser` is a folder from browser.js.
 // `compact` is { percent, window }: how full the context may get, and its size.
 import { toolKind } from "./activity.js";
-import { BROWSER, browserAgent, browserConfig, browserServer } from "./browser.js";
+import { BROWSER, browserConfig, browserServer } from "./browser.js";
 
 const browsing = (tool, input) => ({ kind: "browser", what: input?.url ?? tool.replace(/_/g, " ") });
 
@@ -133,22 +133,28 @@ export const AGENTS = {
     },
   },
 
-  // Grok Build, xAI's own CLI.
+  // Grok Build, xAI's own CLI. Its version 2 has no way to add a browser for one
+  // session, but it can search and read the web by itself.
   grok: {
     bin: "grok",
-    command({ prompt, session, skipPermissions, browser, model, effort, compact }) {
-      const args = ["--output-format", "streaming-messages-json", "--agent", browserAgent(browser)];
+    noBrowser: true,
+    command({ prompt, session, skipPermissions, model, effort, compact }) {
+      const args = ["--output-format", "streaming-messages-json"];
       if (skipPermissions) args.push("--always-approve");
       else {
         // Without the space before the *, as Grok does not match "say <<'EOF'" with one.
-        const allowed = ["Bash(groupchat say*)", "Bash(groupchat read)", "Bash(groupchat wait*)", `MCPTool(${BROWSER}__*)`];
+        const allowed = ["Bash(groupchat say*)", "Bash(groupchat read)", "Bash(groupchat wait*)"];
         args.push("--permission-mode", "auto", ...allowed.flatMap((rule) => ["--allow", rule]));
       }
       if (model) args.push("--model", model);
       if (effort) args.push("--effort", effort);
       if (session) args.push("--resume", session);
       // With nothing after -p it reads the prompt from stdin.
-      return { args: [...args, "-p"], stdin: prompt, env: { GROK_AUTO_COMPACT_THRESHOLD_PERCENT: String(compact.percent) } };
+      const env = {
+        GROK_AUTO_COMPACT_THRESHOLD_PERCENT: String(compact.percent),
+        GROK_SHARED_DAEMON: "0", // for the same reason as agy's --no-server
+      };
+      return { args: [...args, "-p"], stdin: prompt, env };
     },
     parse(e) {
       const out = {};
@@ -157,11 +163,11 @@ export const AGENTS = {
         const tools = (e.message?.content ?? []).filter((c) => c.type === "tool_use" || c.type === "server_tool_use");
         if (tools.length) {
           out.actions = tools.map(({ name, input }) => (name === "run_terminal_command" ? { kind: "run", what: input?.command ?? "" }
-            : name === "use_tool" && input?.tool_name?.startsWith(`${BROWSER}__`) ? browsing(input.tool_name.slice(BROWSER.length + 2), input.tool_input)
             : { kind: name === "search_replace" ? "edit" : toolKind(name), what: input?.file_path ?? input?.target_file ?? input?.target_directory ?? input?.pattern ?? input?.query ?? input?.tool_name ?? name }));
         }
         const u = e.parent_tool_use_id ? null : e.message?.usage; // subagents have their own
-        if (u) out.context = { used: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.output_tokens ?? 0) };
+        const used = (u?.input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0) + (u?.output_tokens ?? 0);
+        if (used) out.context = { used }; // version 2 only says 0
       }
       if (e.type === "result" && e.is_error) out.error = e.errors?.join("\n") || e.result || e.subtype;
       return out;

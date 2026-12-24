@@ -118,11 +118,14 @@ const CATALOGS = {
     }
     return [...models.values()].map((m) => ({ ...m, efforts: levels.filter((l) => m.efforts.includes(l)) }));
   },
+  // Some accounts can use other makers' models with it too.
   async grok() {
-    return ((await askGrok())._meta?.modelState?.availableModels ?? []).map(({ modelId, name, _meta: m }) => ({
+    const levels = ["low", "medium", "high", "xhigh", "max"];
+    const models = (await askGrok())._meta?.modelState?.availableModels ?? [];
+    return models.filter((m) => m.modelId.startsWith("grok-")).map(({ modelId, name, _meta: m }) => ({
       id: modelId,
       label: (name ?? modelId).replace(/^Grok /, ""),
-      efforts: (m?.reasoningEfforts ?? []).map((e) => e.id).reverse(), // it starts with the highest
+      efforts: levels.filter((l) => m?.reasoningEfforts?.some((e) => e.id === l)),
       window: m?.totalContextTokens ?? null,
     }));
   },

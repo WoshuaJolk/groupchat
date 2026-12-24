@@ -79,13 +79,13 @@ test("loadAgent batches lookups into the minimum CLI calls per agent", () => {
     gemini: ["gemini-1-neon", "gemini-solo"],
     grok: ["grok-1.9", "grok-1.10", "grok-2-mini"],
   });
-  assert.deepEqual(result.quotas, { codex: [18], claude: [7], gemini: [95], grok: [] });
+  assert.deepEqual(result.quotas, { codex: [18], claude: [7], gemini: [95], grok: [51] });
   assert.equal(result.claudeWindow, 1_000_000);
   const byBin = (bin) => calls.filter((c) => c.startsWith(`${bin} `));
   assert.equal(byBin("codex").length, 3, byBin("codex").join("\n")); // login status + debug models + 1 app-server
   assert.equal(byBin("claude").length, 2, byBin("claude").join("\n")); // auth status + 1 stream-json session
   assert.equal(byBin("agy").length, 3, byBin("agy").join("\n")); // login --status + models + usage
-  assert.equal(byBin("grok").length, 2, byBin("grok").join("\n")); // models + agent stdio
+  assert.equal(byBin("grok").length, 3, byBin("grok").join("\n")); // models + agent stdio + usage
 });
 
 test("loadAgent resolves cleanly when a CLI fails during lookup", () => {

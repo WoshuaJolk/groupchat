@@ -43,6 +43,10 @@ if (process.argv[2] === "models") {
   console.log("Fetching...\ngemini-1-neon-high\tNeon (High)\ngemini-1-neon-low\tNeon (Low)\ngemini-solo\tSolo\nclaude-y-low\tY");
   process.exit();
 }
+if (process.env.STUB_BIN === "grok" && process.argv[2] === "usage") {
+  console.log(JSON.stringify({ status: "ok", period: "weekly", usedPercent: 50.7, resetsAt: "2100-01-01T00:00:00Z" }));
+  process.exit();
+}
 if (process.argv[2] === "usage") {
   console.log(JSON.stringify({ command: { data: { groups: [{ name: "Gemini Models", buckets: [{ window: "5h", remaining_fraction: 0.05 }] }] } } }));
   process.exit();
@@ -56,7 +60,7 @@ const answer = (reply) => {
 };
 if (process.env.STUB_BIN === "grok" && process.argv[2] === "agent") {
   const model = (modelId, ...efforts) => ({ modelId, name: modelId.replace("grok-", "Grok "), _meta: { totalContextTokens: 500000, reasoningEfforts: efforts.map((id) => ({ id })) } });
-  const availableModels = [model("grok-1.9", "high", "low"), model("grok-1.10", "xhigh", "high", "low"), model("grok-2-mini")];
+  const availableModels = [model("claude-y", "high"), model("grok-1.9", "high", "low"), model("grok-1.10", "xhigh", "high", "low"), model("grok-2-mini")];
   await answer((q) => ({ jsonrpc: "2.0", id: q.id, result: { _meta: { modelState: { availableModels } } } }));
 }
 if (process.argv[2] === "app-server") {

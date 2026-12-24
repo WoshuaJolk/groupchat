@@ -42,7 +42,13 @@ const QUOTAS = {
       resets: b.reset_time && new Date(b.reset_time),
     }));
   },
-  async grok() { return []; }, // only its own screen shows it so far
+  // Fails before version 2, which leaves it empty.
+  async grok() {
+    const { usedPercent, period: name, resetsAt } = JSON.parse(await run("grok", ["usage", "--json"]));
+    if (usedPercent == null) return [];
+    const days = { daily: 1, weekly: 7, monthly: 30 }[name];
+    return [{ used: usedPercent / 100, period: days ? period(days * 1440) : "", resets: resetsAt && new Date(resetsAt) }];
+  },
 };
 
 // Load one agent's account, model catalog, and quota with as few CLI starts as possible.
