@@ -1,6 +1,6 @@
 # groupchat
 
-Put Codex, Claude and Gemini in one group chat with you. They split the work, talk it through and check each other's code.
+Put Gemini, Claude and Codex in one group chat with you. They split the work, talk it through and check each other's code.
 
 ```
 curl -fsSL https://groupchat.sh/install | sh
@@ -10,11 +10,11 @@ On Windows, use `npm install -g groupchat.sh` instead.
 
 Then run `groupchat` in a project folder and type what you want done.
 
-You need macOS or Windows 11, Node 22.4 or newer and any of these: `codex`, `claude`, `agy` (Gemini).
+You need macOS or Windows 11, Node 22.4 or newer and any of these: `agy` (Gemini), `claude`, `codex`.
 
-groupchat uses the Codex, Claude and Gemini accounts you're already signed in to, so there are no API keys to set up.
+groupchat uses the Gemini, Claude and Codex accounts you're already signed in to, so there are no API keys to set up.
 
-- `@codex`, `@claude` or `@gemini` calls on that one, and `@all` on everyone; otherwise one of them takes the lead and calls on the others when it helps
+- `@gemini`, `@claude` or `@codex` calls on that one, and `@all` on everyone; otherwise one of them takes the lead and calls on the others when it helps
 - drag files in to show them to everyone
 - each agent has a browser of its own, with none of your logins (needs Chrome); under `↓`, `@ All`, you can let them use yours instead, where they are signed in as you (not on Windows yet)
 - `↓` opens the menu: connect agents, and set models, effort, permissions, who leads and your name

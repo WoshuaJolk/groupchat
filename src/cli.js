@@ -10,7 +10,7 @@ import { handOverChoices, loadSettings, takeOverChoices } from "./settings.js";
 import { detectBackground, message } from "./style.js";
 import { install, restart, version } from "./update.js";
 
-const HELP = `Put Codex, Claude and Gemini on the same problem.
+const HELP = `Put Gemini, Claude and Codex on the same problem.
 
   groupchat                                open, then type the problem
   groupchat "fix the flaky test in auth"   start right away (or pipe it on stdin)
