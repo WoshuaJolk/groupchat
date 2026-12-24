@@ -167,7 +167,7 @@ export const AGENTS = {
         }
         const u = e.parent_tool_use_id ? null : e.message?.usage; // subagents have their own
         const used = (u?.input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0) + (u?.output_tokens ?? 0);
-        if (used) out.context = { used }; // version 2 only says 0
+        if (used) out.context = { used }; // version 2 only says 0: see grokContext
       }
       if (e.type === "result" && e.is_error) out.error = e.errors?.join("\n") || e.result || e.subtype;
       return out;

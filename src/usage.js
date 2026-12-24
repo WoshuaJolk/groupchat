@@ -130,6 +130,60 @@ export function codexContext(session) {
   }
 }
 
+// Protobuf fields, as [number, value]: a number, or bytes to read the same way.
+function* fields(buf) {
+  let i = 0;
+  const varint = () => {
+    let n = 0;
+    for (let scale = 1; ; scale *= 128) {
+      if (i >= buf.length) throw new Error("cut short");
+      const byte = buf[i++];
+      n += (byte & 127) * scale;
+      if (byte < 128) return n;
+    }
+  };
+  while (i < buf.length) {
+    const key = varint();
+    const type = key % 8;
+    const number = Math.floor(key / 8);
+    if (type === 0) yield [number, varint()];
+    else if (type === 2) { const size = varint(); yield [number, buf.subarray(i, i += size)]; }
+    else if (type === 1) i += 8;
+    else if (type === 5) i += 4;
+    else throw new Error(`unknown type ${type}`);
+  }
+}
+
+// node:sqlite, without its "experimental" warning landing on the screen.
+function sqlite() {
+  const warn = process.emitWarning;
+  process.emitWarning = () => {};
+  try { return process.getBuiltinModule("node:sqlite"); } finally { process.emitWarning = warn; }
+}
+
+// Grok 2 only says how many tokens a whole turn used, which counts the context
+// once per step. Its session file has the real number, in a format that is not
+// documented, so anything unexpected is taken as not reported. Grok 1 has no
+// such file, and Node before 22.13 cannot open it.
+export function grokContext(session) {
+  let db;
+  try {
+    const home = process.env.GROK_HOME || path.join(os.homedir(), ".grok");
+    const { DatabaseSync } = sqlite();
+    db = new DatabaseSync(path.join(home, "agent-host", "sessions", session, "session.sqlite"), { readOnly: true });
+    const { value } = db.prepare("SELECT value FROM ItemTable WHERE key = 'agentHost:sessionManifest'").get();
+    const root = JSON.parse(typeof value === "string" ? value : Buffer.from(value).toString()).latestRootBlobIdHex;
+    const state = db.prepare("SELECT value FROM cursorDiskKV WHERE key = ?").get(`agentKv:blob:${root}`).value;
+    const { 5: size } = Object.fromEntries(fields(state));
+    const { 1: used, 2: window } = Object.fromEntries(fields(size));
+    return used > 0 && window >= used ? { used, window } : null;
+  } catch {
+    return null;
+  } finally {
+    db?.close();
+  }
+}
+
 const percent = (x) => `${Math.round(x * 100)}%`;
 const tokens = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1000)}k`);
 
@@ -144,6 +198,7 @@ export const highest = (meter) => (meter.quota.length ? Math.max(...meter.quota.
 
 export function describeContext({ context }) {
   if (!context) return "empty";
+  if (!context.used) return "not reported";
   if (!context.window) return `${tokens(context.used)} used`;
   return `${tokens(context.used)} of ${tokens(context.window)} used (${percent(context.used / context.window)})`;
 }
