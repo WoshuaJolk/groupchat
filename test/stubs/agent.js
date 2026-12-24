@@ -33,6 +33,11 @@ if (process.argv[2] === "debug") {
   ] }));
   process.exit();
 }
+if (process.env.STUB_BIN === "grok" && process.argv[2] === "models") {
+  const out = fs.existsSync(`${process.env.STUB_SIGNED_OUT ?? "/nonexistent"}/grok`);
+  console.log(`${out ? "You are not authenticated." : "You are logged in with grok.com."}\n\nDefault model: grok-1.9`);
+  process.exit();
+}
 if (process.argv[2] === "models") {
   await waitForFile(process.env.STUB_GEMINI_CATALOG_GATE);
   console.log("Fetching...\ngemini-1-neon-high\tNeon (High)\ngemini-1-neon-low\tNeon (Low)\ngemini-solo\tSolo\nclaude-y-low\tY");
@@ -49,6 +54,11 @@ const answer = (reply) => {
   });
   return new Promise(() => {}); // until killed
 };
+if (process.env.STUB_BIN === "grok" && process.argv[2] === "agent") {
+  const model = (modelId, ...efforts) => ({ modelId, name: modelId.replace("grok-", "Grok "), _meta: { totalContextTokens: 500000, reasoningEfforts: efforts.map((id) => ({ id })) } });
+  const availableModels = [model("grok-1.9", "high", "low"), model("grok-1.10", "xhigh", "high", "low"), model("grok-2-mini")];
+  await answer((q) => ({ jsonrpc: "2.0", id: q.id, result: { _meta: { modelState: { availableModels } } } }));
+}
 if (process.argv[2] === "app-server") {
   const primary = { usedPercent: 18, windowDurationMins: 10080, resetsAt: 4102444800 };
   await answer((q) => q.id !== undefined && { id: q.id, result: q.id ? { account: { email: email() }, rateLimits: { primary, secondary: null } } : {} });
@@ -68,12 +78,13 @@ const emit = (e) => console.log(JSON.stringify(e));
 const t = (...a) => {
   try { return execFileSync("groupchat", a, { encoding: "utf8", input: "" }); } catch (e) { return e.stdout; }
 };
-fs.writeFileSync(`${process.env.GROUPCHAT_ROOM}/args-${me}`, `${process.argv.slice(2).join(" ")} compact-env=${process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE}`);
+fs.writeFileSync(`${process.env.GROUPCHAT_ROOM}/args-${me}`, `${process.argv.slice(2).join(" ")} compact-env=${process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE ?? process.env.GROK_AUTO_COMPACT_THRESHOLD_PERCENT}`);
 const resumed = process.argv.some((a) => ["resume", "--resume", "--conversation"].includes(a));
 fs.appendFileSync(`${process.env.GROUPCHAT_ROOM}/turns-${me}`, resumed ? "resumed\n" : "fresh\n");
 if (me === "codex") emit({ type: "thread.started", thread_id: "s-codex" });
 if (me === "claude") emit({ type: "system", session_id: "s-claude" });
 if (me === "gemini") emit({ event: "init", conversation_id: "s-gemini" });
+if (me === "grok") emit({ type: "system", subtype: "init", session_id: "s-grok" });
 
 // Claude takes messages until its input ends, one per line.
 const inbox = me === "claude" && createInterface({ input: process.stdin })[Symbol.asyncIterator]();
@@ -110,7 +121,7 @@ else if (mode === "job") {
 } else if (mode === "endless") {
   // never quiet: each turn takes a while and asks the next one for more
   await new Promise((r) => setTimeout(r, 1200));
-  t("say", `${me} did a step, @${{ codex: "claude", claude: "gemini", gemini: "codex" }[me]} next`);
+  t("say", `${me} did a step, @${{ codex: "claude", claude: "gemini", gemini: "grok", grok: "codex" }[me]} next`);
 } else if (mode === "wake") {
   // claude leads and asks, codex replies, and claude is woken but stays silent
   if (!resumed) t("say", me === "claude" ? "@codex question" : "reply");

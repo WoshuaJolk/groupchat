@@ -11,7 +11,22 @@ export const BROWSER = "groupchat_browser";
 const SEPARATE = path.join(import.meta.dirname, "browser");
 const PLUGIN = ".agents/plugins/groupchat";
 export const browserConfig = (dir) => path.join(dir, PLUGIN, "mcp_config.json");
+export const browserAgent = (dir) => path.join(dir, PLUGIN, "grok.md");
 export const browserServer = (dir) => JSON.parse(fs.readFileSync(browserConfig(dir), "utf8")).mcpServers[BROWSER];
+
+// Grok only takes a tool for one session as part of an agent, which is otherwise
+// its usual one. JSON is valid in its YAML header.
+export const grokAgent = (server) => `---
+name: groupchat
+description: Grok with a browser of its own
+mcpServers: ${JSON.stringify([{ [BROWSER]: server }])}
+---
+`;
+function configure(dir, server) {
+  fs.cpSync(path.join(SEPARATE, PLUGIN), path.join(dir, PLUGIN), { recursive: true });
+  fs.writeFileSync(browserConfig(dir), JSON.stringify({ mcpServers: { [BROWSER]: server } }));
+  fs.writeFileSync(browserAgent(dir), grokAgent(server));
+}
 
 // The first process stays while updates replace the one that it started.
 const owner = process.env.GROUPCHAT_CHILD ? process.ppid : process.pid;
@@ -24,10 +39,7 @@ export function browserFor(which, room, who) {
   const { command, args } = browserServer(SEPARATE);
   const chrome = (process.env.GROUPCHAT_CHROME ?? "--autoConnect").split(" "); // changed by tests
   const server = [command, ...args.filter((a) => a !== "--isolated" && a !== "--headless"), ...chrome];
-  fs.cpSync(path.join(SEPARATE, PLUGIN), path.join(dir, PLUGIN), { recursive: true });
-  fs.writeFileSync(browserConfig(dir), JSON.stringify({
-    mcpServers: { [BROWSER]: { command: process.execPath, args: [path.join(SEPARATE, "bridge.js"), socket, String(owner), who, ...server] } },
-  }));
+  configure(dir, { command: process.execPath, args: [path.join(SEPARATE, "bridge.js"), socket, String(owner), who, ...server] });
   return dir;
 }
 
@@ -35,8 +47,7 @@ export function browserFor(which, room, who) {
 function windowsBrowser(room, who) {
   const dir = path.join(room.dir, `browser-${who}`);
   const { command, args } = browserServer(SEPARATE);
-  fs.cpSync(path.join(SEPARATE, PLUGIN), path.join(dir, PLUGIN), { recursive: true });
-  fs.writeFileSync(browserConfig(dir), JSON.stringify({ mcpServers: { [BROWSER]: { command: "cmd", args: ["/c", command, ...args] } } }));
+  configure(dir, { command: "cmd", args: ["/c", command, ...args] });
   return dir;
 }
 

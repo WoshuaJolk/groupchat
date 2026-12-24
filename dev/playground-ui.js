@@ -8,7 +8,7 @@ import * as style from "../src/style.js";
 import { version } from "../src/update.js";
 import { createMeters, loadAgent, summary } from "../src/usage.js";
 
-const AGENTS = ["codex", "claude", "gemini"];
+const AGENTS = ["codex", "claude", "gemini", "grok"];
 const SAMPLE = [
   { from: "codex", text: "The race is in refreshToken(): two callers both see an expired token." },
   { from: "gemini", text: "Agreed. I reproduced it 7 times in 50 runs, always when both calls land together." },

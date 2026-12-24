@@ -4,7 +4,7 @@ const WINDOWS = process.platform === "win32";
 const SAY = `  groupchat say <<'EOF'
   your message
   EOF`;
-// Codex and Gemini get PowerShell there, but Claude has Bash.
+// Codex, Gemini and Grok get PowerShell there, but Claude has Bash.
 const SAY_POWERSHELL = `  $OutputEncoding = [Text.UTF8Encoding]::new($false)
   @'
   your message

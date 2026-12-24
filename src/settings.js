@@ -7,11 +7,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { askClaude, run } from "./ask.js";
+import { askClaude, askGrok, run } from "./ask.js";
 
 export const COMPACT_STEPS = [50, 60, 70, 80, 90];
 const DEFAULT_COMPACT = 80;
-const LEADS = ["codex", "claude", "gemini"];
+const LEADS = ["codex", "claude", "gemini", "grok"];
 
 export const settingsFile = () => process.env.GROUPCHAT_SETTINGS
   ?? path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "groupchat", "settings.json");
@@ -68,7 +68,7 @@ export function takeOverChoices() {
 }
 
 // The name to use, unless there is none or an agent already goes by it.
-const TAKEN = /^(codex|claude|gemini|user)$/i;
+const TAKEN = /^(codex|claude|gemini|grok|user)$/i;
 export const nameTaken = (choices) => TAKEN.test(choices.name?.trim() ?? "");
 export const userName = (choices) => (nameTaken(choices) ? "" : choices.name?.trim()) || undefined;
 
@@ -81,6 +81,7 @@ const DEFAULTS = {
   codex: { latest: /^gpt-[\d.]+-sol$/, fallback: "gpt-6.2-sol" },
   claude: { latest: /^opus$/, fallback: "opus" }, // an alias for the newest Opus
   gemini: { latest: /^gemini-[\d.]+-neon$/, fallback: "gemini-4-neon" },
+  grok: { latest: /^grok-[\d.]+$/, fallback: "grok-4.6" },
 };
 const DEFAULT_EFFORT = "high";
 
@@ -116,6 +117,14 @@ const CATALOGS = {
       if (effort) models.get(id).efforts.push(effort);
     }
     return [...models.values()].map((m) => ({ ...m, efforts: levels.filter((l) => m.efforts.includes(l)) }));
+  },
+  async grok() {
+    return ((await askGrok())._meta?.modelState?.availableModels ?? []).map(({ modelId, name, _meta: m }) => ({
+      id: modelId,
+      label: (name ?? modelId).replace(/^Grok /, ""),
+      efforts: (m?.reasoningEfforts ?? []).map((e) => e.id).reverse(), // it starts with the highest
+      window: m?.totalContextTokens ?? null,
+    }));
   },
 };
 

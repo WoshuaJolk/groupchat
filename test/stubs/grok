@@ -1,0 +1,2 @@
+#!/bin/sh
+STUB_BIN=grok exec node "$(dirname "$0")/agent.js" "$@"
