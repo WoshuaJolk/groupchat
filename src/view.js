@@ -14,6 +14,7 @@ export function createView() {
   let lastColumns = 0;
   let rows = [];
   let selection = null; // { from, to }, each { row, col }
+  let held = null; // where on the screen the mouse has hold of its end
 
   const rowsFor = (entry, columns) => {
     if (typeof entry.text === "function") return wrapRows(entry.text(), columns);
@@ -25,6 +26,10 @@ export function createView() {
   const margin = (row) => {
     const plain = row.replace(/\x1b\[[0-9;]*m/g, "");
     return joint(row) === "\n" ? plain.match(/^[^\w\n] /)?.[0].length ?? 0 : plain.match(/^ */)[0].length;
+  };
+  // The end of the selection is whatever is under the mouse, also as that scrolls by.
+  const reach = () => {
+    if (selection && held) selection.to = { row: Math.max(0, Math.min(top + Math.min(held.row, height - 1), rows.length - 1)), col: held.col };
   };
   // The selected cells of a row, if any, as [from, to].
   const selected = (row) => {
@@ -54,6 +59,7 @@ export function createView() {
       up = Math.min(up, most);
       if (!up) unseen = 0;
       top = most - up;
+      reach();
       return rows.slice(top, top + height).map((row, i) => {
         const range = selected(top + i);
         return range ? pick(row, ...range, highlight()).row : row;
@@ -64,9 +70,17 @@ export function createView() {
     page: () => Math.max(1, height - 2),
     latest() { up = 0; },
     // `row` and `col` are of the screen, from 0.
-    select(row, col) { selection = row >= 0 && row < height && top + row < rows.length ? { from: { row: top + row, col }, to: null } : null; },
-    extend(row, col) { if (selection) selection.to = { row: Math.max(0, Math.min(top + Math.min(row, height - 1), rows.length - 1)), col }; },
-    unselect() { selection = null; },
+    select(row, col) { held = null; selection = row >= 0 && row < height && top + row < rows.length ? { from: { row: top + row, col }, to: null } : null; },
+    extend(row, col) { held = { row, col }; reach(); },
+    release() { held = null; },
+    unselect() { selection = held = null; },
+    // Which way to scroll for more to select: 1 for up, -1 for down, 0 for neither.
+    // The mouse can't go above the top row, so there it has to come from another.
+    get edge() {
+      if (!selection?.to || !held) return 0;
+      if (held.row >= height) return -1;
+      return held.row <= 0 && selection.from.row !== selection.to.row ? 1 : 0;
+    },
     get selection() {
       if (!selection?.to) return "";
       let text = null;

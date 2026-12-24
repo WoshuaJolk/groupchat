@@ -176,6 +176,8 @@ const take = (stdout) => {
 const neverTaken = () => process.stdout.write(GIVE_BACK);
 if (isUp) process.on("exit", neverTaken);
 const WHEEL_ROWS = 2;
+const PULL_MS = 50; // between scrolls while a selection is held at the edge
+const PULL_ROWS = 5; // at most, each time
 
 // Owns the terminal while a session runs. The conversation starts at the top and
 // scrolls; the block always stays on the last rows. While `setup` is open it
@@ -193,6 +195,7 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
   let closed = false;
   let lent = false; // the terminal is in use by another program
   let flashed = null; // { text, timer } while saying something in passing
+  let pulling = null; // the timer while a selection is held at the edge
 
   const goto = (row, col = 1) => `\x1b[${Math.max(1, row)};${col}H`;
   const picking = () => picked !== null && !menu.open && matching(editor.text).length > 0;
@@ -241,14 +244,29 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
     refresh();
   };
 
+  const letGo = () => { clearInterval(pulling); pulling = null; view.release(); };
+  // The mouse says nothing while it is held still, so keep scrolling until it
+  // leaves the edge, faster after a while.
+  const pull = () => {
+    if (pulling || !view.edge) return;
+    let times = 0;
+    pulling = setInterval(() => {
+      if (!view.edge) { clearInterval(pulling); pulling = null; return; }
+      view.scroll(view.edge * Math.min(PULL_ROWS, 1 + Math.floor(times++ / 20)));
+      refresh();
+    }, PULL_MS);
+  };
   const onMouse = (kind, row, col) => {
+    if (kind === "press" || kind === "release") letGo();
     if (kind === "up") view.scroll(WHEEL_ROWS);
     else if (kind === "down") view.scroll(-WHEEL_ROWS);
     else if (kind === "press") {
       if (view.away && row === stdout.rows - height) view.latest();
       view.select(row, col);
-    } else if (kind === "drag") view.extend(row, col);
-    else if (view.selection) {
+    } else if (kind === "drag") {
+      view.extend(row, col);
+      pull();
+    } else if (view.selection) {
       copy(view.selection, stdout);
       flash("copied");
     }
@@ -329,6 +347,7 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
   };
   // Let `use` have the terminal, then draw everything again.
   const lend = async (use) => {
+    letGo();
     input.stop();
     restore();
     lent = true;
@@ -345,6 +364,7 @@ export function createComposer({ footer, menu, setup = {}, hidden = () => false,
     if (closed) return;
     if (stay && queued && !lent) draw(); // it will be seen for a while
     closed = true;
+    letGo();
     clearTimeout(flashed?.timer);
     process.off("exit", restore);
     stdout.off("resize", repaint);

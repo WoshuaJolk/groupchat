@@ -49,6 +49,36 @@ test("dragging selects text, in either direction", () => {
   assert.equal(wide.selection, "");
 });
 
+test("a selection held at the edge grows as it scrolls", () => {
+  const view = createView();
+  for (let i = 1; i <= 9; i++) view.add(`m${i}`, 20);
+  view.show(20, 3); // m7 to m9
+  view.select(0, 0);
+  view.extend(0, 1);
+  assert.equal(view.edge, 0); // only along the top row
+  view.select(2, 0);
+  view.extend(0, 0);
+  assert.equal(view.edge, 1);
+  view.scroll(2);
+  view.show(20, 3);
+  assert.equal(view.selection, "m5\nm6\nm7\nm8\nm");
+  view.extend(1, 0);
+  assert.equal(view.edge, 0);
+  view.release();
+  view.scroll(9);
+  view.show(20, 3);
+  assert.equal(view.selection, "m6\nm7\nm8\nm");
+
+  view.select(2, 0); // m3, down past the end
+  view.extend(3, 1);
+  assert.equal(view.edge, -1);
+  view.scroll(-9);
+  view.show(20, 3);
+  assert.equal(view.selection, "m3\nm4\nm5\nm6\nm7\nm8\nm9");
+  view.unselect();
+  assert.equal(view.edge, 0);
+});
+
 test("mouse events are told apart from typing, even when cut in two", async () => {
   const stdin = Object.assign(new PassThrough(), { setRawMode() {} });
   const got = [];

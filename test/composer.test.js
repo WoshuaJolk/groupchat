@@ -75,6 +75,45 @@ test("bracketed paste starting with a slash does not trigger command completion"
   assert.deepEqual(JSON.parse(r.stderr), ["/s\nhello", "quit"]);
 });
 
+test("dragging to an edge and holding there scrolls on, and copies it all", () => {
+  const script = `
+    import { PassThrough } from "node:stream";
+    import { createComposer } from "./src/composer.js";
+    const fakeIn = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {} });
+    const fakeOut = Object.assign(new PassThrough(), { isTTY: true, rows: 12, columns: 80 });
+    Object.defineProperty(process, "stdin", { value: fakeIn });
+    Object.defineProperty(process, "stdout", { value: fakeOut });
+    let out = "";
+    fakeOut.on("data", (d) => out += d);
+    const composer = createComposer({
+      footer: () => "",
+      menu: { open: false, lines: () => [], enter() {}, key: () => false },
+      placeholder: () => "",
+      onSubmit() {}, onCommand() {}, onQuit() {},
+    });
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const copied = () => [...out.matchAll(/\\x1b\\]52;c;([^\\x07]*)/g)].map((m) => Buffer.from(m[1], "base64").toString());
+    for (let i = 1; i <= 20; i++) composer.print("m" + i);
+    await wait(30);
+    fakeIn.write("\x1b[<0;1;5M\x1b[<32;1;1M");
+    await wait(1500);
+    fakeIn.write("\x1b[<0;1;1m");
+    await wait(30);
+    fakeIn.write("\x1b[<0;1;2M\x1b[<32;3;12M");
+    await wait(1500);
+    fakeIn.write("\x1b[<0;3;12m");
+    await wait(30);
+    composer.close({ keep: false });
+    process.stderr.write(JSON.stringify(copied()));
+  `;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env: { ...process.env, SSH_TTY: "1" } });
+  assert.equal(r.status, 0, r.stderr);
+  const [up, down] = JSON.parse(r.stderr).map((text) => text.split("\n"));
+  assert.equal(up[0], "m1");
+  assert.ok(up.length > 12, up.join());
+  assert.deepEqual(down, Array.from({ length: 19 }, (_, i) => `m${i + 2}`));
+});
+
 test("emoji delete whole and count as two cells", () => {
   const ed = createEditor();
   type(ed, "a👩‍💻");
